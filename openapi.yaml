@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SynthStack Backend API
-  version: v2.36.0+25276
+  version: v2.37.0+25824
   contact:
     name: SynthStack
     url: https://synthstack.ai
@@ -16010,10 +16010,7 @@ components:
             - frontend
             - backend
             - all
-        diff_max_file_lines:
-          type: integer
-          minimum: 0
-        diff_max_file_size:
+        diff_max_file_chars:
           type: integer
           minimum: 0
         diff_exclude_tests:
@@ -16030,10 +16027,7 @@ components:
           enum:
             - inline
             - reference
-        iteration_max_lines:
-          type: integer
-          minimum: 0
-        iteration_max_size:
+        iteration_max_chars:
           type: integer
           minimum: 0
         work_dir:
@@ -16078,11 +16072,7 @@ components:
             - frontend
             - backend
             - all
-        diff_max_file_lines:
-          type: integer
-          nullable: true
-          minimum: 0
-        diff_max_file_size:
+        diff_max_file_chars:
           type: integer
           nullable: true
           minimum: 0
@@ -16105,11 +16095,7 @@ components:
           enum:
             - inline
             - reference
-        iteration_max_lines:
-          type: integer
-          nullable: true
-          minimum: 0
-        iteration_max_size:
+        iteration_max_chars:
           type: integer
           nullable: true
           minimum: 0
@@ -16647,10 +16633,7 @@ components:
             - frontend
             - backend
             - all
-        diff_max_file_lines:
-          type: integer
-          minimum: 0
-        diff_max_file_size:
+        diff_max_file_chars:
           type: integer
           minimum: 0
         diff_exclude_tests:
@@ -16667,10 +16650,7 @@ components:
           enum:
             - inline
             - reference
-        iteration_max_lines:
-          type: integer
-          minimum: 0
-        iteration_max_size:
+        iteration_max_chars:
           type: integer
           minimum: 0
         work_dir:
@@ -20341,10 +20321,7 @@ components:
             - frontend
             - backend
             - all
-        diff_max_file_lines:
-          type: integer
-          minimum: 0
-        diff_max_file_size:
+        diff_max_file_chars:
           type: integer
           minimum: 0
         diff_exclude_tests:
@@ -20361,10 +20338,7 @@ components:
           enum:
             - inline
             - reference
-        iteration_max_lines:
-          type: integer
-          minimum: 0
-        iteration_max_size:
+        iteration_max_chars:
           type: integer
           minimum: 0
     ProjectProfileResponseData:
