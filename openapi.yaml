@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SynthStack Backend API
-  version: v2.37.0+25824
+  version: v2.38.0+26495
   contact:
     name: SynthStack
     url: https://synthstack.ai
@@ -639,8 +639,156 @@ paths:
         - Agent
   /agents/{agentId}/skills:
     get:
-      summary: List skills attached to an agent
+      summary: List level 0 skills from all source libraries
       operationId: listAgentSkills
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+      responses:
+        '200':
+          description: Attached skills
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/StandardResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AgentSkillListResponseData'
+                    required:
+                      - data
+        '401':
+          $ref: '#/components/responses/AgentUnauthorized'
+        '403':
+          $ref: '#/components/responses/AgentBaseScopeReadForbidden'
+        '404':
+          $ref: '#/components/responses/AgentNotFound'
+        '500':
+          $ref: '#/components/responses/AgentBaseScopeSkillDependencyFailure'
+        '503':
+          $ref: '#/components/responses/AgentBaseScopeSkillUnavailable'
+      tags:
+        - Agent
+      description: List level 0 skills from all source libraries
+    post:
+      summary: Attach skills from this library to level 0 atomically
+      operationId: attachAgentSkills
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                skill_ids:
+                  type: array
+                  minItems: 1
+                  description: Both request length and the whole base layer (all source libraries) are limited by skills.max_per_agent (default 50). IDs already in the base layer or attached by this tenant at level 1 are skipped.
+                  uniqueItems: true
+                  items:
+                    $ref: '#/components/schemas/SkillId'
+              required:
+                - skill_ids
+      responses:
+        '200':
+          description: Agent skills updated
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/StandardResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AgentSkillAttachResponseData'
+                    required:
+                      - data
+        '401':
+          $ref: '#/components/responses/AgentUnauthorized'
+        '403':
+          $ref: '#/components/responses/AgentBaseScopeMutationForbidden'
+        '404':
+          $ref: '#/components/responses/AgentOrSkillNotFound'
+        '409':
+          $ref: '#/components/responses/AgentSkillConflict'
+        '422':
+          $ref: '#/components/responses/AgentValidationError'
+        '500':
+          $ref: '#/components/responses/AgentBaseScopeSkillDependencyFailure'
+        '503':
+          $ref: '#/components/responses/AgentBaseScopeSkillUnavailable'
+      tags:
+        - Agent
+      description: Attach skills from this library to level 0 atomically
+  /agents/{agentId}/skills/{skillId}:
+    delete:
+      summary: Detach a level 0 skill owned by this organization
+      operationId: detachAgentSkill
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+        - $ref: '#/components/parameters/AgentSkillIdPath'
+      responses:
+        '204':
+          description: Skill detached
+        '401':
+          $ref: '#/components/responses/AgentUnauthorized'
+        '403':
+          $ref: '#/components/responses/AgentBaseScopeMutationForbidden'
+        '404':
+          $ref: '#/components/responses/AgentOrSkillNotFound'
+        '500':
+          $ref: '#/components/responses/AgentBaseScopeSkillDependencyFailure'
+        '503':
+          $ref: '#/components/responses/AgentBaseScopeSkillUnavailable'
+      tags:
+        - Agent
+      description: Detach a level 0 skill owned by this organization
+  /agents/{agentId}/skills/{skillId}/download:
+    get:
+      summary: Issue a level 0 download URL from the binding’s source library
+      operationId: downloadAgentSkill
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+        - $ref: '#/components/parameters/AgentSkillIdPath'
+      responses:
+        '200':
+          description: Presigned skill download
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                  - no-store
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/StandardResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AgentSkillDownloadResponseData'
+                    required:
+                      - data
+        '401':
+          $ref: '#/components/responses/AgentUnauthorized'
+        '403':
+          $ref: '#/components/responses/AgentBaseScopeReadForbidden'
+        '404':
+          $ref: '#/components/responses/AgentOrSkillNotFound'
+        '500':
+          $ref: '#/components/responses/AgentBaseScopeSkillDependencyFailure'
+        '503':
+          $ref: '#/components/responses/AgentBaseScopeSkillUnavailable'
+      tags:
+        - Agent
+      description: Issue a level 0 download URL from the binding’s source library
+  /agents/{agentId}/tenant/skills:
+    get:
+      summary: List this organization’s level 1 skills
+      operationId: listTenantAgentSkills
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
       responses:
@@ -667,10 +815,10 @@ paths:
           $ref: '#/components/responses/AgentSkillUnavailable'
       tags:
         - Agent
-      description: List skills attached to an agent
+      description: List this organization’s level 1 skills
     post:
-      summary: Attach skills to an agent atomically
-      operationId: attachAgentSkills
+      summary: Attach level 1 skills for this organization atomically
+      operationId: attachTenantAgentSkills
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
       requestBody:
@@ -683,8 +831,7 @@ paths:
                 skill_ids:
                   type: array
                   minItems: 1
-                  maxItems: 50
-                  description: Request length and total attachments are limited by skills.max_per_agent (default 50). Already attached IDs are skipped.
+                  description: Both request length and this tenant’s level 1 count are limited by skills.max_per_agent (default 50). IDs already attached by this tenant at either level are skipped; bindings from other libraries do not count.
                   uniqueItems: true
                   items:
                     $ref: '#/components/schemas/SkillId'
@@ -718,11 +865,11 @@ paths:
           $ref: '#/components/responses/AgentSkillUnavailable'
       tags:
         - Agent
-      description: Attach skills to an agent atomically
-  /agents/{agentId}/skills/{skillId}:
+      description: Attach level 1 skills for this organization atomically
+  /agents/{agentId}/tenant/skills/{skillId}:
     delete:
-      summary: Detach a skill from an agent
-      operationId: detachAgentSkill
+      summary: Detach a level 1 skill for this organization
+      operationId: detachTenantAgentSkill
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
         - $ref: '#/components/parameters/AgentSkillIdPath'
@@ -735,13 +882,15 @@ paths:
           $ref: '#/components/responses/AgentForbidden'
         '404':
           $ref: '#/components/responses/AgentOrSkillNotFound'
+        '503':
+          $ref: '#/components/responses/AgentSkillUnavailable'
       tags:
         - Agent
-      description: Detach a skill from an agent
-  /agents/{agentId}/skills/{skillId}/download:
+      description: Detach a level 1 skill for this organization
+  /agents/{agentId}/tenant/skills/{skillId}/download:
     get:
-      summary: Issue an agent-scoped skill download URL
-      operationId: downloadAgentSkill
+      summary: Issue a download URL for a level 1 skill
+      operationId: downloadTenantAgentSkill
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
         - $ref: '#/components/parameters/AgentSkillIdPath'
@@ -775,7 +924,7 @@ paths:
           $ref: '#/components/responses/AgentSkillUnavailable'
       tags:
         - Agent
-      description: Issue an agent-scoped skill download URL
+      description: Issue a download URL for a level 1 skill
   /engines:
     get:
       summary: List AI engines
@@ -10310,7 +10459,7 @@ paths:
       tags:
         - Tasks
       summary: Create task
-      description: Create a project task and optionally queue its first iteration immediately. Returns `409 SOURCE_CONTEXT_CHANGED` if the primary repository selection is ambiguous, or the saved source context/Git grant is invalid or no longer matches the attached source when the first iteration is queued. Uploads become task_created metadata attachments and initial execution inputs atomically. Pending/consumed uploads return 409 UPLOAD_NOT_READY/UPLOAD_ALREADY_CONSUMED; expired uploads return 410 UPLOAD_EXPIRED. Invisible uploads/inputs return 404 NOT_FOUND. Invalid selections or metadata over 4096 bytes return 422 VALIDATION_ERROR; existing files without immutable identity return 409 ARTIFACT_NOT_FINALIZED. Changed/unavailable inputs return 422 INPUT_ARTIFACT_NOT_AVAILABLE. Input or staged object lock contention returns 503 ARTIFACT_STORAGE_UNAVAILABLE; retry is allowed. All these failures roll back the complete creation.
+      description: Create a project task and optionally queue its first iteration immediately. Returns `409 SOURCE_CONTEXT_CHANGED` if the primary repository selection is ambiguous, or the saved source context/Git grant is invalid or no longer matches the attached source when the first iteration is queued. Uploads become task_created attachments and selections of the first iteration atomically. With cross-task import enabled, accessible input_artifact_ids from this tenant are copied into the new task and are available to all its executions. Pending/consumed uploads return 409 UPLOAD_NOT_READY/UPLOAD_ALREADY_CONSUMED; expired uploads return 410 UPLOAD_EXPIRED. Invisible uploads/inputs return 404 NOT_FOUND. Invalid selections or metadata over 4096 bytes return 422 VALIDATION_ERROR; existing files without immutable identity return 409 ARTIFACT_NOT_FINALIZED. A source that disappears after preflight returns 404 NOT_FOUND. A source task or project reassignment within the tenant returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=identity_changed). Only attachment_upload_ids require object mutexes; contention returns 503 ARTIFACT_STORAGE_UNAVAILABLE. All these failures roll back the complete creation.
       operationId: tasksCreate
       parameters:
         - $ref: '#/components/parameters/TaskProjectIdPath'
@@ -11314,7 +11463,7 @@ paths:
       tags:
         - Tasks
       summary: Add task comment
-      description: 'Atomically creates the full comment and optionally an iteration with input artifact snapshots. VALIDATION_ERROR (422) covers invalid input lists, nonempty inputs without create_iteration: true, and a missing required or invalid Idempotency-Key for any comment. Unavailable or changed inputs, including artifacts deleted after preflight, return 422 INPUT_ARTIFACT_NOT_AVAILABLE without creating a comment. Artifacts missing or belonging to another task or tenant at the initial lookup return 404 NOT_FOUND. New comments on closed tasks return 409 TASK_CLOSED. Reusing a key with different request content, including a key used for direct iteration creation, returns 409 IDEMPOTENCY_KEY_CONFLICT. With create_iteration=true, a missing/invalid saved source context or Git grant, or a changed attached repository, returns `409 SOURCE_CONTEXT_CHANGED` without creating the comment or iteration. Upload promotion, activity, iteration and input grants commit together; failures before commit roll back all writes. Input or staged mutex acquisition failures return 503 ARTIFACT_STORAGE_UNAVAILABLE and may be retried. An exception releasing a mutex after commit returns 5xx but keeps the accepted operation and flushes deferred signals; retry the same key and body to retrieve it. Storage accounting runs after successful unlock and is reconciled by cron-project-artifact-usage if unlock failed.'
+      description: 'Atomically creates the full comment and optionally an iteration with input artifact snapshots. VALIDATION_ERROR (422) covers invalid input lists, nonempty inputs without create_iteration: true, and a missing required or invalid Idempotency-Key for any comment. Selection references this task''s artifacts. With cross-task import enabled, accessible artifacts from other tasks in this tenant are copied into this task for all its executions. For a new request, a missing, deleted or inaccessible source returns 404 NOT_FOUND, including a source that disappears after preflight. A source task or project reassignment within the tenant returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=identity_changed). New comments on closed tasks return 409 TASK_CLOSED. Reusing a key with different request content, including a key used for direct iteration creation, returns 409 IDEMPOTENCY_KEY_CONFLICT. With create_iteration=true, a missing/invalid saved source context or Git grant, or a changed attached repository, returns `409 SOURCE_CONTEXT_CHANGED` without creating the comment or iteration. Upload promotion, activity, iteration and imported copies commit together; failures before commit roll back all writes. Only attachment_upload_ids require object mutexes; contention returns 503 ARTIFACT_STORAGE_UNAVAILABLE and may be retried. An exception releasing a mutex after commit returns 5xx but keeps the accepted operation and flushes deferred signals; retry the same key and body to retrieve it. Storage accounting runs after successful unlock and is reconciled by cron-project-artifact-usage if unlock failed.'
       operationId: taskCommentCreate
       parameters:
         - $ref: '#/components/parameters/TaskIdPath'
@@ -11417,7 +11566,7 @@ paths:
       tags:
         - Tasks
       summary: Create task iteration
-      description: Unavailable or changed inputs, including artifacts deleted after preflight, return 422 INPUT_ARTIFACT_NOT_AVAILABLE without creating an iteration. Artifacts missing or belonging to another task or tenant at the initial lookup return 404 NOT_FOUND. A missing/invalid saved source context or Git grant, or a changed attached repository, returns `409 SOURCE_CONTEXT_CHANGED` without creating an iteration. Upload promotion, activity, iteration and input grants commit together; failures before commit roll back all writes. Input or staged mutex acquisition failures return 503 ARTIFACT_STORAGE_UNAVAILABLE and may be retried. An exception releasing a mutex after commit returns 5xx but keeps the accepted operation and flushes deferred signals; retry the same key and body to retrieve it. Storage accounting runs after successful unlock and is reconciled by cron-project-artifact-usage if unlock failed.
+      description: Selection references this task's artifacts. With cross-task import enabled, accessible artifacts from other tasks in this tenant are copied into this task for all its executions. For a new request, a missing, deleted or inaccessible source returns 404 NOT_FOUND, including a source that disappears after preflight. A source task or project reassignment within the tenant returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=identity_changed). A missing/invalid saved source context or Git grant, or a changed attached repository, returns `409 SOURCE_CONTEXT_CHANGED` without creating an iteration. Upload promotion, activity, iteration and imported copies commit together; failures before commit roll back all writes. Only attachment_upload_ids require object mutexes; contention returns 503 ARTIFACT_STORAGE_UNAVAILABLE and may be retried. An exception releasing a mutex after commit returns 5xx but keeps the accepted operation and flushes deferred signals; retry the same key and body to retrieve it. Storage accounting runs after successful unlock and is reconciled by cron-project-artifact-usage if unlock failed.
       operationId: taskIterationCreate
       parameters:
         - $ref: '#/components/parameters/TaskIdPath'
@@ -11665,7 +11814,7 @@ paths:
       tags:
         - Tasks
       summary: Delete an ordinary task artifact
-      description: Returns `409 ARTIFACT_IN_USE` when a publication or active consumer execution protects the artifact, including when protection is detected again under the deletion lock.
+      description: Returns `409 ARTIFACT_IN_USE` when a protecting publication refers to this row in a live task and visible project, including when protection is detected again under the deletion lock.
       operationId: taskArtifactDelete
       parameters:
         - $ref: '#/components/parameters/TaskArtifactIdPath'
@@ -11939,13 +12088,13 @@ paths:
       tags:
         - Tasks
       summary: List task artifacts
-      description: List live public artifact descriptors, ordered by created_at DESC, id DESC. origin defaults to own; input includes artifacts from other tasks accepted by any iteration of this task, including its initial iteration; all combines both scopes. Each artifact is returned and counted once, regardless of the number of execution grants. Same-task inputs remain own. Physically deleted artifacts and artifacts of soft-deleted source tasks are excluded from data and total. Existing grants remain visible when cross-task selection is disabled. Input descriptors and source identifiers do not require viewer access to the source project; direct artifact reads and downloads still require it (404 ARTIFACT_NOT_FOUND and 404 PROJECT_NOT_FOUND respectively). All descriptor fields and execution_id, iteration_id, agent_id filters refer to the producer, never to the consumer. CSV kind filters apply to both scopes. git_bundle artifacts are system artifacts and are never returned or counted; kind=git_bundle returns 422. S3 storage keys are never exposed; external links keep their source URL. Missing, deleted or foreign-tenant target tasks return 404 TASK_NOT_FOUND; inaccessible target projects return 404 PROJECT_NOT_FOUND; malformed encoded IDs return 404 NOT_FOUND. The 403 responses are tenant-context errors (FORBIDDEN, TENANT_REQUIRED, TENANT_INACTIVE). For compatibility, own retains its existing task-ID scope. input and all additionally check the artifact row's tenant against the target task's tenant. With inconsistent stored tenant IDs, an own row can therefore be excluded from all (both data and total); on consistent data, all is exactly the union of own and input.
+      description: List live public artifact descriptors, ordered by created_at DESC, id DESC. own (default) and all list this task's rows, including imports. input filters to imported copies. Filters and paging apply to the rows themselves; imported copies have no execution, iteration or agent. Reading a copy requires target project access. The one-hop provenance can outlive the original. git_bundle is excluded from all scopes.
       operationId: taskArtifactsList
       parameters:
         - name: origin
           in: query
           required: false
-          description: own lists this task's artifacts; input lists live artifacts from other tasks accepted by any iteration; all is their deduplicated union. Deleted artifacts and soft-deleted source tasks are excluded from items and total. Empty or unknown values (including arrays) return 422 VALIDATION_ERROR with details[].field = origin.
+          description: own and all include every live public row; input includes only imports. Invalid values return 422 VALIDATION_ERROR with details[].field = origin.
           schema:
             type: string
             enum:
@@ -17066,6 +17215,7 @@ components:
           items:
             $ref: '#/components/schemas/AgentSkill'
         skipped:
+          description: Already bound IDs under this operation’s scope rules; no binding was created for these IDs.
           type: array
           items:
             $ref: '#/components/schemas/SkillId'
@@ -17109,6 +17259,7 @@ components:
         code:
           type: string
           enum:
+            - NOT_FOUND
             - AGENT_NOT_FOUND
             - SKILL_NOT_FOUND
         message:
@@ -21953,7 +22104,7 @@ components:
     TaskIterationInputArtifact:
       type: object
       additionalProperties: false
-      description: Metadata from the accepted snapshot, identical for every viewer. Filename and size are deliberately transferred to the target project. Does not expose storage identity or grant general source access; internal execution downloads use the pinned revision.
+      description: Metadata from the accepted snapshot, identical for every viewer. Filename and size are deliberately transferred to the target project. Does not expose storage identity or authorize access to the source project.
       required:
         - id
         - name
@@ -21984,7 +22135,7 @@ components:
         source:
           type: object
           additionalProperties: false
-          description: Encoded source IDs only, including same-task inputs; never task/project names.
+          description: Identity of the selected row, even if later deleted. For a new import, id is the copy and source is the selected original. Reselecting a local copy identifies the copy itself.
           required:
             - project_id
             - task_id
@@ -24051,7 +24202,7 @@ components:
               enum:
                 - null
         uploaded_by:
-          description: User who uploaded the file promoted to an attachment. Null for agent artifacts, external links, historical attachments without a retained upload record, and saved snapshots without this field. Always null in publication artifact lists under the current publication rules (file, report, preview and diff only).
+          description: User who uploaded an attachment or imported a copy. Published copies retain their importer. Null for agent artifacts and snapshots without an uploader.
           anyOf:
             - allOf:
                 - $ref: '#/components/schemas/UserId'
@@ -24092,7 +24243,7 @@ components:
               enum:
                 - own
                 - input
-              description: Own artifact or an artifact from another task accepted as an input.
+              description: Whether the row was imported from another task.
             source:
               type: object
               nullable: true
@@ -24101,7 +24252,7 @@ components:
                 - project_id
                 - task_id
                 - artifact_id
-              description: Producer identifiers for inputs; artifact_id equals id. Null for own artifacts.
+              description: One-hop provenance of the imported row; artifact_id is the selected original. Null for non-imports.
               properties:
                 project_id:
                   $ref: '#/components/schemas/ProjectId'
@@ -24889,7 +25040,7 @@ components:
           type: array
           maxItems: 100
           uniqueItems: true
-          description: Existing artifacts for the first iteration only; empty is equivalent to omission. Requires effective start_immediately=true (the default) and cross_task_enabled=true, otherwise 422 and 404 respectively. The combined selection with uploads must fit execution_inputs.max_artifacts. Existing artifacts do not enter task.attachments.
+          description: Artifacts to copy into the new task for the first iteration; empty is equivalent to omission. Requires effective start_immediately=true (the default) and cross_task_enabled=true, otherwise 422 and 404 respectively. The combined selection with uploads must fit execution_inputs.max_artifacts. Existing artifacts do not enter task.attachments.
           items:
             $ref: '#/components/schemas/TaskArtifactId'
         source_activity_id:
@@ -25039,7 +25190,7 @@ components:
           type: array
           uniqueItems: true
           maxItems: 100
-          description: Unique encoded input IDs. With TASK_EXECUTION_INPUT_CROSS_TASK_ENABLED=true, accepts artifacts of any live task/project in the same tenant accessible through source-project canAccess(); otherwise accepts only this task. Selection intentionally transfers the pinned revision to target-project executors and its contents may be visible to target participants without source access. Allowed kinds are file, report, preview, diff, attachment (immutable stored revisions) and external_link (URL only). Inaccessible/foreign-tenant/missing/deleted sources return 404 NOT_FOUND; unsupported kind returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=unsupported_kind); missing immutable revision returns 409 ARTIFACT_NOT_FINALIZED. Source ACL revocation or disabling the flag does not revoke accepted grants. Replay reuses the accepted decision without new grants and still requires target access. derived_from, publications and source_execution_id remain same-task. Nonempty inputs require create_iteration=true. This does not add inputs to a running execution.
+          description: Unique encoded artifact IDs selected for this iteration. Selection references this task's artifacts directly. With TASK_EXECUTION_INPUT_CROSS_TASK_ENABLED=true, an artifact from another live task in the same tenant can be imported if the actor has source-project access. The copy references the same revision or URL and is available to all executions of the target task and its participants, even without source access. Allowed kinds are file, report, preview, diff, attachment (immutable stored revisions) and external_link (URL only). Inaccessible/foreign-tenant/missing/deleted sources return 404 NOT_FOUND; unsupported kind returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=unsupported_kind); missing immutable revision returns 409 ARTIFACT_NOT_FINALIZED. Source ACL revocation or disabling the flag does not revoke existing copies. Replay reuses the accepted decision without new copies and still requires target access. derived_from, publications and source_execution_id remain same-task. Nonempty inputs require create_iteration=true.
           items:
             $ref: '#/components/schemas/TaskArtifactId'
       required:
@@ -25069,7 +25220,7 @@ components:
             $ref: '#/components/schemas/TaskArtifactUploadId'
           description: Finalized, unexpired staged uploads owned by the current user in this task's tenant and project. Empty equals omitted. Limited by artifact_uploads.max_attachments_per_request (default 20) and 4096 bytes of expanded activity metadata. Requires Idempotency-Key. Uploads plus input_artifact_ids must not exceed min(100, execution_inputs.max_artifacts). Promoted artifacts become this iteration's inputs, without inheriting attachments from earlier comments.
         input_artifact_ids:
-          description: Unique encoded input IDs. With TASK_EXECUTION_INPUT_CROSS_TASK_ENABLED=true, accepts artifacts of any live task/project in the same tenant accessible through source-project canAccess(); otherwise accepts only this task. Selection intentionally transfers the pinned revision to target-project executors and its contents may be visible to target participants without source access. Allowed kinds are file, report, preview, diff, attachment (immutable stored revisions) and external_link (URL only). Inaccessible/foreign-tenant/missing/deleted sources return 404 NOT_FOUND; unsupported kind returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=unsupported_kind); missing immutable revision returns 409 ARTIFACT_NOT_FINALIZED. Source ACL revocation or disabling the flag does not revoke accepted grants. Replay reuses the accepted decision without new grants and still requires target access. derived_from, publications and source_execution_id remain same-task. Selection applies only to executions of the new iteration.
+          description: Unique encoded artifact IDs selected for this iteration. Selection references this task's artifacts directly. With TASK_EXECUTION_INPUT_CROSS_TASK_ENABLED=true, an artifact from another live task in the same tenant can be imported if the actor has source-project access. The copy references the same revision or URL and is available to all executions of the target task and its participants, even without source access. Allowed kinds are file, report, preview, diff, attachment (immutable stored revisions) and external_link (URL only). Inaccessible/foreign-tenant/missing/deleted sources return 404 NOT_FOUND; unsupported kind returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=unsupported_kind); missing immutable revision returns 409 ARTIFACT_NOT_FINALIZED. Source ACL revocation or disabling the flag does not revoke existing copies. Replay reuses the accepted decision without new copies and still requires target access. derived_from, publications and source_execution_id remain same-task.
           type: array
           uniqueItems: true
           maxItems: 100
@@ -27018,7 +27169,7 @@ components:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     AgentOrSkillNotFound:
-      description: Agent is unavailable to the tenant (`AGENT_NOT_FOUND`) or skill is unavailable (`SKILL_NOT_FOUND`).
+      description: Invalid external ID in the path or skill_ids (NOT_FOUND); missing tenant-agent connection or replacement before the skill mutation obtains its lock (AGENT_NOT_FOUND); missing library skill or binding in the requested scope (SKILL_NOT_FOUND).
       content:
         application/json:
           schema:
@@ -27029,6 +27180,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/AgentSkillNameConflictErrorResponse'
+    AgentBaseScopeSkillUnavailable:
+      description: SKILL_LIBRARY_UNAVAILABLE or SKILL_DOWNLOAD_UNAVAILABLE from skill delivery; DEPENDENCY_UNAVAILABLE if the non-superadmin gov check receives 502/503 from tenantService.getById (source tenant). Dependency details contain only source and operation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StandardErrorResponse'
+    AgentBaseScopeSkillDependencyFailure:
+      description: DEPENDENCY_CONFIGURATION_ERROR (port or method unavailable), DEPENDENCY_CONTRACT_VIOLATION (invalid response) or DEPENDENCY_FAILED during the non-superadmin gov check. Access fails closed; details contain only source tenant and operation tenantService.getById.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StandardErrorResponse'
     AgentSkillUnavailable:
       description: SKILL_LIBRARY_UNAVAILABLE for a failed skill-library call, or SKILL_DOWNLOAD_UNAVAILABLE when the download signer fails.
       content:
@@ -27466,7 +27629,7 @@ components:
                   code: COMPUTE_HOURS_EXHAUSTED
                   message: Compute hours are exhausted
     TasksBillingDependencyUnavailable:
-      description: DEPENDENCY_UNAVAILABLE. Execution-start checks require billingEnforcementService.checkExecutionStart (source billing); a billing failure rolls back the launch transaction without creating executions or consuming task counters. Source metadata/default-branch lookups may also fail (source projects or integrations), and legacy automation setup may fail while resolving project agents (source agent, assignmentService.listByProject). Project lookup via projectService.get and activity snapshots use local source projects and the invoked projectService method. Failed lookups are not cached. Public details contain only source and operation; no upstream payload or debug metadata is returned. Local details[].source/operation identify projects and the invoked projectService method. Iteration/comment attachment acceptance also returns ARTIFACT_STORAGE_UNAVAILABLE on input or staged mutex acquisition failure; retry is allowed.
+      description: DEPENDENCY_UNAVAILABLE. Execution-start checks require billingEnforcementService.checkExecutionStart (source billing); a billing failure rolls back the launch transaction without creating executions or consuming task counters. Source metadata/default-branch lookups may also fail (source projects or integrations), and legacy automation setup may fail while resolving project agents (source agent, assignmentService.listByProject). Project lookup via projectService.get and activity snapshots use local source projects and the invoked projectService method. Failed lookups are not cached. Public details contain only source and operation; no upstream payload or debug metadata is returned. Local details[].source/operation identify projects and the invoked projectService method. Task, iteration and comment creation also return ARTIFACT_STORAGE_UNAVAILABLE if a staged upload mutex cannot be acquired; retry is allowed.
       content:
         application/json:
           schema:
