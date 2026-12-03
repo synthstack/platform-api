@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SynthStack Backend API
-  version: v2.38.0+26495
+  version: v2.39.0+26952
   contact:
     name: SynthStack
     url: https://synthstack.ai
@@ -7692,13 +7692,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '409':
-          description: PROJECT_INTEGRATION_CONFLICT when a primary integration or alias already exists, including when the project integration limit is reached.
+          description: PROJECT_INTEGRATION_CONFLICT when the primary role, alias or canonical mount_path (including the default root) is already in use.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '422':
-          description: Integration not attachable or validation error, including SOURCE_TARGET_AMBIGUOUS when data_source_id and external_ref are both non-empty, or PROJECT_INTEGRATION_LIMIT_EXCEEDED when the project integration limit is reached.
+          description: Integration not attachable or validation error (including an invalid mount_path), including SOURCE_TARGET_AMBIGUOUS when data_source_id and external_ref are both non-empty, or PROJECT_INTEGRATION_LIMIT_EXCEEDED when the project integration limit is reached.
           content:
             application/json:
               schema:
@@ -7720,7 +7720,7 @@ paths:
   /projects/{projectId}/integrations/{piId}:
     patch:
       summary: Update project integration
-      description: Update role, alias, integration, or data source for a project integration link.
+      description: Update role, alias, mount_path, integration, or data source for a project integration link.
       operationId: projectIntegrationUpdate
       parameters:
         - name: projectId
@@ -7772,13 +7772,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '409':
-          description: Project integration conflict
+          description: Project integration conflict, including a canonical mount_path already in use.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '422':
-          description: Integration not attachable or validation error
+          description: Integration not attachable or validation error, including an invalid mount_path.
           content:
             application/json:
               schema:
@@ -10459,7 +10459,7 @@ paths:
       tags:
         - Tasks
       summary: Create task
-      description: Create a project task and optionally queue its first iteration immediately. Returns `409 SOURCE_CONTEXT_CHANGED` if the primary repository selection is ambiguous, or the saved source context/Git grant is invalid or no longer matches the attached source when the first iteration is queued. Uploads become task_created attachments and selections of the first iteration atomically. With cross-task import enabled, accessible input_artifact_ids from this tenant are copied into the new task and are available to all its executions. Pending/consumed uploads return 409 UPLOAD_NOT_READY/UPLOAD_ALREADY_CONSUMED; expired uploads return 410 UPLOAD_EXPIRED. Invisible uploads/inputs return 404 NOT_FOUND. Invalid selections or metadata over 4096 bytes return 422 VALIDATION_ERROR; existing files without immutable identity return 409 ARTIFACT_NOT_FINALIZED. A source that disappears after preflight returns 404 NOT_FOUND. A source task or project reassignment within the tenant returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=identity_changed). Only attachment_upload_ids require object mutexes; contention returns 503 ARTIFACT_STORAGE_UNAVAILABLE. All these failures roll back the complete creation.
+      description: Create a project task and optionally queue its first iteration immediately. Returns `409 SOURCE_CONTEXT_CHANGED` if the primary repository selection is ambiguous, or the saved source context/Git grant is invalid or no longer matches the attached source when the first iteration is queued. Creation skips the branch listing for an inactive integration; drafts may still be created. If a required default branch is absent or temporarily unavailable, an immediate start returns `503 DEFAULT_BRANCH_UNAVAILABLE`. Enqueuing a Git task requires an active integration (`503 SOURCE_UNAVAILABLE`). Uploads become task_created attachments and selections of the first iteration atomically. With cross-task import enabled, accessible input_artifact_ids from this tenant are copied into the new task and are available to all its executions. Pending/consumed uploads return 409 UPLOAD_NOT_READY/UPLOAD_ALREADY_CONSUMED; expired uploads return 410 UPLOAD_EXPIRED. Invisible uploads/inputs return 404 NOT_FOUND. Invalid selections or metadata over 4096 bytes return 422 VALIDATION_ERROR; existing files without immutable identity return 409 ARTIFACT_NOT_FINALIZED. A source that disappears after preflight returns 404 NOT_FOUND. A source task or project reassignment within the tenant returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=identity_changed). Only attachment_upload_ids require object mutexes; contention returns 503 ARTIFACT_STORAGE_UNAVAILABLE. All these failures roll back the complete creation.
       operationId: tasksCreate
       parameters:
         - $ref: '#/components/parameters/TaskProjectIdPath'
@@ -10490,7 +10490,11 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: Conflict or illegal task state transition. SOURCE_CONTEXT_CHANGED if the captured primary repository changed or disappeared before the live branch check. Retry with the current binding.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '410':
           description: UPLOAD_EXPIRED; creation and upload consumption are rolled back.
           content:
@@ -10498,7 +10502,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '422':
-          $ref: '#/components/responses/TasksExecutionStartRejected'
+          description: 'Validation error, SUBSCRIPTION_REQUIRED, COMPUTE_HOURS_EXHAUSTED, or SOURCE_REPOSITORY_EMPTY when the current primary matches the captured repository, its integration is active and explicitly declares list_branches: true, and the repository has no branches. This applies to drafts and explicit base branches; no task is created.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '500':
           $ref: '#/components/responses/TasksBillingDependencyError'
         '503':
@@ -10729,7 +10737,7 @@ paths:
             default: 50
       responses:
         '200':
-          description: Source branch list or an empty list when the capability is explicitly unsupported; backend failures return 5xx.
+          description: Branches for the current primary. An absent or non-repository primary or unsupported listing returns an empty list with capability_available false. Supported empty results use a short TTL (default 30 seconds); only an unfiltered empty result with capability_available true indicates an empty repository. Backend failures return 5xx.
           content:
             application/json:
               schema:
@@ -13856,7 +13864,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '403':
-          description: Owner role required, last active owner protected (LAST_OWNER_REQUIRED), email update forbidden for API keys (API_KEY_FORBIDDEN), or platform administrator email protected (PLATFORM_ADMIN_ACCOUNT_PROTECTED).
+          description: Owner role required, last active owner protected (LAST_OWNER_REQUIRED), email update forbidden for API keys (API_KEY_FORBIDDEN), or platform administrator email protected (PLATFORM_ADMIN_ACCOUNT_PROTECTED), or platform-managed account protected (PLATFORM_MANAGED_ACCOUNT_PROTECTED).
           content:
             application/json:
               schema:
@@ -13868,7 +13876,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '409':
-          description: Email already exists (EMAIL_ALREADY_EXISTS)
+          description: Email already exists (EMAIL_ALREADY_EXISTS) or a platform member cannot become owner (PLATFORM_MANAGED_ROLE_RESTRICTED)
           content:
             application/json:
               schema:
@@ -13890,7 +13898,7 @@ paths:
       operationId: patch_console_members_id
     delete:
       summary: Remove console member
-      description: Removes the membership and deletes the associated auth account. Only tenant owners may call this endpoint. Self-removal is forbidden, and removing an owner requires another active owner.
+      description: Removes the membership. For tenant-managed members it also deletes the auth account. For platform-managed members it preserves the account and revokes tenant API keys and explicit project grants. Only tenant owners may call this endpoint. Self-removal is forbidden, and removing an owner requires another active owner.
       parameters:
         - name: id
           in: path
@@ -13958,7 +13966,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '403':
-          description: Forbidden (not owner, CANNOT_SUSPEND_SELF, LAST_OWNER_REQUIRED when suspending the tenant's last active owner, or PLATFORM_ADMIN_ACCOUNT_PROTECTED)
+          description: Forbidden (not owner, CANNOT_SUSPEND_SELF, LAST_OWNER_REQUIRED when suspending the tenant's last active owner, PLATFORM_ADMIN_ACCOUNT_PROTECTED, or PLATFORM_MANAGED_ACCOUNT_PROTECTED)
           content:
             application/json:
               schema:
@@ -14033,7 +14041,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '403':
-          description: Owner role required, self-restore is forbidden (CANNOT_RESTORE_SELF), or platform administrator account is protected (PLATFORM_ADMIN_ACCOUNT_PROTECTED)
+          description: Owner role required, self-restore is forbidden (CANNOT_RESTORE_SELF), or platform administrator account is protected (PLATFORM_ADMIN_ACCOUNT_PROTECTED), or platform-managed account protected (PLATFORM_MANAGED_ACCOUNT_PROTECTED)
           content:
             application/json:
               schema:
@@ -14108,7 +14116,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '403':
-          description: Owner role required or platform administrator account is protected (PLATFORM_ADMIN_ACCOUNT_PROTECTED)
+          description: Owner role required or platform administrator account is protected (PLATFORM_ADMIN_ACCOUNT_PROTECTED), or platform-managed account protected (PLATFORM_MANAGED_ACCOUNT_PROTECTED)
           content:
             application/json:
               schema:
@@ -14189,7 +14197,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '403':
-          description: Owner role required or platform administrator account is protected (PLATFORM_ADMIN_ACCOUNT_PROTECTED)
+          description: Owner role required or platform administrator account is protected (PLATFORM_ADMIN_ACCOUNT_PROTECTED), or platform-managed account protected (PLATFORM_MANAGED_ACCOUNT_PROTECTED)
           content:
             application/json:
               schema:
@@ -14592,7 +14600,7 @@ paths:
                       data:
                         $ref: '#/components/schemas/TenantContextData'
         '401':
-          description: UNAUTHORIZED for missing or malformed Bearer authorization; INVALID_TOKEN for an invalid or expired token.
+          description: UNAUTHORIZED for missing authorization, INVALID_TOKEN for an invalid or expired JWT, or INVALID_API_KEY for an invalid or revoked API key.
           content:
             application/json:
               schema:
@@ -14857,7 +14865,7 @@ paths:
                       data:
                         $ref: '#/components/schemas/TenantDashboardResponseData'
         '401':
-          description: UNAUTHORIZED for missing or malformed Bearer authorization; INVALID_TOKEN for an invalid or expired token.
+          description: UNAUTHORIZED for missing authorization, INVALID_TOKEN for an invalid or expired JWT, or INVALID_API_KEY for an invalid or revoked API key.
           content:
             application/json:
               schema:
@@ -14898,7 +14906,7 @@ paths:
                       data:
                         $ref: '#/components/schemas/TenantQuotasResponseData'
         '401':
-          description: UNAUTHORIZED for missing or malformed Bearer authorization; INVALID_TOKEN for an invalid or expired token.
+          description: UNAUTHORIZED for missing authorization, INVALID_TOKEN for an invalid or expired JWT, or INVALID_API_KEY for an invalid or revoked API key.
           content:
             application/json:
               schema:
@@ -15036,11 +15044,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '500':
-          description: Unable to generate an API key (API_KEY_GENERATION_FAILED).
+          description: API_KEY_GENERATION_FAILED if a unique key cannot be generated, or DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED if the auth directory lookup (authService.getUserByIdForUpdate) fails.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
+        '503':
+          $ref: '#/components/responses/AuthDirectoryUnavailable'
       tags:
         - Tenant
       operationId: post_account_api_keys
@@ -15093,7 +15103,7 @@ paths:
                       data:
                         $ref: '#/components/schemas/TenantApiKeyListResponseData'
         '401':
-          description: UNAUTHORIZED for missing or malformed Bearer authorization; INVALID_TOKEN for an invalid or expired token.
+          description: UNAUTHORIZED for missing authorization, INVALID_TOKEN for an invalid or expired JWT, or INVALID_API_KEY for an invalid or revoked API key.
           content:
             application/json:
               schema:
@@ -15129,7 +15139,7 @@ paths:
         '204':
           description: API key revoked
         '401':
-          description: UNAUTHORIZED for missing or malformed Bearer authorization; INVALID_TOKEN for an invalid or expired token.
+          description: UNAUTHORIZED for missing authorization, INVALID_TOKEN for an invalid or expired JWT, or INVALID_API_KEY for an invalid or revoked API key.
           content:
             application/json:
               schema:
@@ -19922,6 +19932,10 @@ components:
                 - null
         role:
           $ref: '#/components/schemas/ProjectIntegrationRole'
+        mount_path:
+          type: string
+          nullable: true
+          description: Canonical relative workspace destination. An empty string denotes the workspace root. Only auxiliary links may be null (no materialization).
         alias:
           type: string
           nullable: true
@@ -19937,6 +19951,7 @@ components:
         - integration_id
         - data_source_id
         - role
+        - mount_path
         - alias
         - created_at
         - updated_at
@@ -20287,6 +20302,10 @@ components:
         display_name:
           type: string
           maxLength: 255
+        mount_path:
+          type: string
+          nullable: true
+          description: Relative POSIX workspace destination; the empty string denotes the root. Trailing slashes are removed before the 255-character limit is checked. Omitting the field or sending null selects the workspace root for this primary link.
         alias:
           $ref: '#/components/schemas/ProjectAlias'
       required:
@@ -20338,6 +20357,10 @@ components:
           additionalProperties: true
         role:
           $ref: '#/components/schemas/ProjectIntegrationRole'
+        mount_path:
+          type: string
+          nullable: true
+          description: Relative POSIX workspace destination; the empty string denotes the root. Trailing slashes are removed before the 255-character limit is checked. Omitting the field or sending null selects the workspace root for primary and no materialization for auxiliary.
         alias:
           $ref: '#/components/schemas/ProjectAlias'
       required:
@@ -20357,6 +20380,10 @@ components:
                 - null
         role:
           $ref: '#/components/schemas/ProjectIntegrationRole'
+        mount_path:
+          type: string
+          nullable: true
+          description: Relative POSIX workspace destination; the empty string denotes the root. Trailing slashes are removed before the 255-character limit is checked. Omission keeps the current path, except that a primary with no path takes the root. Explicit null selects the root for primary or clears the destination for auxiliary.
         alias:
           anyOf:
             - allOf:
@@ -25446,6 +25473,11 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/TeamRole'
+        managed_by:
+          type: string
+          enum:
+            - tenant
+            - platform
         status:
           $ref: '#/components/schemas/TeamConsoleMemberStatus'
         joined_at:
@@ -25458,6 +25490,7 @@ components:
         - login
         - full_name
         - role
+        - managed_by
         - status
         - joined_at
     TeamConsoleMemberDetailsResponseData:
@@ -27788,6 +27821,12 @@ components:
             $ref: '#/components/schemas/StandardErrorResponse'
     TenantOwnerForbidden:
       description: TENANT_REQUIRED when membership or tenant context is missing (including superadmins), TENANT_INACTIVE when the tenant is not active, or FORBIDDEN when tenant role is not owner or the token tenant does not match current membership. Superadmin status neither grants nor removes owner access.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StandardErrorResponse'
+    AuthDirectoryUnavailable:
+      description: DEPENDENCY_UNAVAILABLE (503). Source auth; operation authService.getUsersByIds, authService.getUserById or authService.getUserByIdForUpdate. Directory failure never becomes an empty name or confirmed absence.
       content:
         application/json:
           schema:
