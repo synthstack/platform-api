@@ -1,11 +1,11 @@
 openapi: 3.0.3
 info:
   title: SynthStack Backend API
-  version: v2.39.0+26952
+  version: v2.40.0+27956
   contact:
     name: SynthStack
     url: https://synthstack.ai
-  description: API for managing SynthStack projects, tasks, and organization resources.
+  description: API for managing SynthStack projects, tasks, and organization resources. During platform maintenance, client requests receive 503 MAINTENANCE_MODE before routing or authentication, with a Retry-After header and no error details. GET /maintenance/status provides public banner status.
 servers:
   - url: https://api.synthstack.ai/v2
     description: Production environment
@@ -14,6 +14,8 @@ security:
 tags:
   - name: Account Settings
     description: Account Settings operations.
+  - name: Maintenance
+    description: Maintenance operations.
   - name: Agent
     description: Agent operations.
   - name: Ai Assist
@@ -6463,6 +6465,60 @@ paths:
                 $ref: '#/components/schemas/StandardErrorResponse'
       tags:
         - Integrations
+  /maintenance/status:
+    get:
+      tags:
+        - Maintenance
+      summary: Read public platform maintenance status
+      description: 'A failed state read returns inactive. This endpoint is on the default allowlist. Its 503 response is possible only if the operator removes the path from the allowlist: the global gate then returns MAINTENANCE_MODE with Retry-After before the status controller runs.'
+      x-audience:
+        - public
+        - internal
+      security: []
+      responses:
+        '200':
+          description: Public banner state
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                  - no-store
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/StandardResponse'
+                  - type: object
+                    required:
+                      - data
+                    properties:
+                      data:
+                        type: object
+                        additionalProperties: false
+                        required:
+                          - active
+                          - since
+                          - retry_after_seconds
+                        properties:
+                          active:
+                            type: boolean
+                          since:
+                            type: string
+                            format: date-time
+                            nullable: true
+                          retry_after_seconds:
+                            type: integer
+                            minimum: 1
+        '429':
+          description: RATE_LIMIT_EXCEEDED (per IP)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
+        '503':
+          $ref: '#/components/responses/MaintenanceMode'
+      operationId: get_maintenance_status
   /news/unread:
     get:
       tags:
@@ -14152,13 +14208,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '500':
-          description: 'RATE_LIMIT_CONFIGURATION_ERROR for an invalid limiter configuration, or DEPENDENCY_CONFIGURATION_ERROR (port or method unavailable), DEPENDENCY_CONTRACT_VIOLATION (invalid result or undocumented owner 4xx), or DEPENDENCY_FAILED (other owner failure). Source auth: authService.requestPasswordResetForUser for an active member; authService.getUserById, authService.reissuePendingPasswordSetupToken or authService.resolvePreferredLanguage for a pending invitation. The per-target cooldown remains consumed. A failed pending-invitation lookup leaves setup tokens and the invitation outbox unchanged. Public details contain only source and operation; no upstream payload or debug metadata is returned.'
+          description: 'RATE_LIMIT_CONFIGURATION_ERROR for an invalid limiter configuration, or DEPENDENCY_CONFIGURATION_ERROR (port or method unavailable), DEPENDENCY_CONTRACT_VIOLATION (invalid result or undocumented owner 4xx), or DEPENDENCY_FAILED (other owner failure). Source auth: authService.preparePasswordResetForUser for an active member; authService.getUserById, authService.reissuePendingPasswordSetupToken or authService.resolvePreferredLanguage for a pending invitation. The per-target cooldown remains consumed. A failed pending-invitation lookup leaves setup tokens and the invitation outbox unchanged. Public details contain only source and operation; no upstream payload or debug metadata is returned.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '503':
-          description: 'RATE_LIMIT_UNAVAILABLE when the route limiter backend is unavailable (fail closed), or DEPENDENCY_UNAVAILABLE. Source auth: authService.requestPasswordResetForUser for an active member; authService.getUserById, authService.reissuePendingPasswordSetupToken or authService.resolvePreferredLanguage for a pending invitation. The per-target cooldown remains consumed. A failed pending-invitation lookup leaves setup tokens and the invitation outbox unchanged. Public details contain only source and operation; no upstream payload or debug metadata is returned.'
+          description: 'RATE_LIMIT_UNAVAILABLE when the route limiter backend is unavailable (fail closed), or DEPENDENCY_UNAVAILABLE. Source auth: authService.preparePasswordResetForUser for an active member; authService.getUserById, authService.reissuePendingPasswordSetupToken or authService.resolvePreferredLanguage for a pending invitation. The per-target cooldown remains consumed. A failed pending-invitation lookup leaves setup tokens and the invitation outbox unchanged. Public details contain only source and operation; no upstream payload or debug metadata is returned.'
           content:
             application/json:
               schema:
@@ -27340,6 +27396,42 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
+    MaintenanceMode:
+      description: Global HTTP gate for any method and any path outside the maintenance allowlist, before routing and authentication. The error contains neither details nor debug information.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+              - status
+              - error
+            properties:
+              status:
+                type: string
+                enum:
+                  - error
+              error:
+                type: object
+                additionalProperties: false
+                required:
+                  - code
+                  - message
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - MAINTENANCE_MODE
+                  message:
+                    type: string
+                    enum:
+                      - Service is under maintenance. Please retry later.
     NotificationDependencyError:
       description: Authentication dependency failure (500 DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION, or DEPENDENCY_FAILED). Public details identify source idEncode and operation idEncodeService.decodeExternalId.
       content:
@@ -27617,7 +27709,7 @@ components:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksConflict:
-      description: Conflict or illegal task state transition.
+      description: 'Conflict or illegal task state transition. For EXECUTION_ALREADY_TERMINAL on an existing execution, find the element of error.details[] whose field is "status" and read its value (completed, failed or cancelled); do not rely on its position. Example element: {"field":"status","value":"cancelled", "message":"Execution status is cancelled"}. If the execution disappears during download reauthorization, no details are available. Other conflict or lease errors do not promise a final status.'
       content:
         application/json:
           schema:
