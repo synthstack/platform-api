@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SynthStack Backend API
-  version: v2.40.0+27956
+  version: v2.41.0+28216
   contact:
     name: SynthStack
     url: https://synthstack.ai
