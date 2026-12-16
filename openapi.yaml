@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SynthStack Backend API
-  version: v2.41.0+28216
+  version: v2.42.0+28515
   contact:
     name: SynthStack
     url: https://synthstack.ai
@@ -3954,6 +3954,7 @@ paths:
                     - ru
                     - uk
                     - zh
+                    - it
                   description: Preferred locale used for email notifications.
                   example: uk
       responses:
@@ -4575,6 +4576,7 @@ paths:
                     - ru
                     - uk
                     - zh
+                    - it
                   description: Preferred locale for the requested account and its email notifications.
                   example: ru
                 cf-turnstile-response:
@@ -10312,8 +10314,8 @@ paths:
       tags:
         - Tasks
       summary: Issue a presigned PUT target for a user artifact
-      operationId: taskArtifactUploadCreate
       description: Requires tenant and project access. Limited to 10 requests/minute per user, fail-closed. Both Content-Length and Content-Type are signed. The upload belongs to its creator; both finalization and attachment must complete before the staged record expires (2 hours by default). A configurable soft limit (50 by default) of unexpired pending/finalized uploads per user within one tenant/project applies before presigning; UPLOAD_LIMIT_EXCEEDED includes details [{limit, active}]. Expired and consumed uploads do not count. No task artifact is created here.
+      operationId: taskArtifactUploadCreate
       parameters:
         - $ref: '#/components/parameters/TaskProjectIdPath'
       requestBody:
@@ -10349,11 +10351,19 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          description: UPLOAD_LIMIT_EXCEEDED
+          description: UPLOAD_LIMIT_EXCEEDED. error.details is a one-element array with the open upload limit and the current active count.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
+              example:
+                status: error
+                error:
+                  code: UPLOAD_LIMIT_EXCEEDED
+                  message: Active upload limit exceeded
+                  details:
+                    - limit: 50
+                      active: 50
         '422':
           description: VALIDATION_ERROR or SIZE_EXCEEDS_LIMIT
           content:
@@ -10371,8 +10381,8 @@ paths:
       tags:
         - Tasks
       summary: Accept one immutable revision of a staged upload
-      operationId: taskArtifactUploadFinalize
       description: Limited to 30 requests/minute per user, fail-closed. Requires the same tenant, project and uploading user. An active finalized record replays its original revision. Error precedence is NOT_FOUND, UPLOAD_ALREADY_CONSUMED, UPLOAD_EXPIRED, then inspection errors. Missing object (S3 404) or missing VersionId gives UPLOAD_NOT_READY; S3 403 and other storage failures give ARTIFACT_STORAGE_UNAVAILABLE.
+      operationId: taskArtifactUploadFinalize
       parameters:
         - $ref: '#/components/parameters/TaskProjectIdPath'
         - name: id
@@ -10399,7 +10409,11 @@ paths:
         '403':
           $ref: '#/components/responses/TasksForbidden'
         '404':
-          $ref: '#/components/responses/TasksNotFound'
+          description: NOT_FOUND if the upload is missing or belongs to a different user, tenant or project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '409':
           description: UPLOAD_NOT_READY or UPLOAD_ALREADY_CONSUMED
           content:
@@ -10465,6 +10479,7 @@ paths:
             $ref: '#/components/schemas/AgentId'
         - name: q
           in: query
+          description: Matches a substring of title or description. Surrounding whitespace is trimmed; an empty query applies no filter. % matches any sequence and _ matches one character.
           required: false
           schema:
             type: string
@@ -10515,7 +10530,7 @@ paths:
       tags:
         - Tasks
       summary: Create task
-      description: Create a project task and optionally queue its first iteration immediately. Returns `409 SOURCE_CONTEXT_CHANGED` if the primary repository selection is ambiguous, or the saved source context/Git grant is invalid or no longer matches the attached source when the first iteration is queued. Creation skips the branch listing for an inactive integration; drafts may still be created. If a required default branch is absent or temporarily unavailable, an immediate start returns `503 DEFAULT_BRANCH_UNAVAILABLE`. Enqueuing a Git task requires an active integration (`503 SOURCE_UNAVAILABLE`). Uploads become task_created attachments and selections of the first iteration atomically. With cross-task import enabled, accessible input_artifact_ids from this tenant are copied into the new task and are available to all its executions. Pending/consumed uploads return 409 UPLOAD_NOT_READY/UPLOAD_ALREADY_CONSUMED; expired uploads return 410 UPLOAD_EXPIRED. Invisible uploads/inputs return 404 NOT_FOUND. Invalid selections or metadata over 4096 bytes return 422 VALIDATION_ERROR; existing files without immutable identity return 409 ARTIFACT_NOT_FINALIZED. A source that disappears after preflight returns 404 NOT_FOUND. A source task or project reassignment within the tenant returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=identity_changed). Only attachment_upload_ids require object mutexes; contention returns 503 ARTIFACT_STORAGE_UNAVAILABLE. All these failures roll back the complete creation.
+      description: By default, create the task and start its first iteration. With a Git repository, omitting base_branch uses the repository's default branch at launch. Drafts defer this choice. An immediate start requires an active Git integration for Git tasks (503 SOURCE_UNAVAILABLE) and a resolvable default branch if needed (503 DEFAULT_BRANCH_UNAVAILABLE). Uploads become task attachments and, only on immediate start, initial iteration inputs. To use a draft's attachments later, select their artifact IDs from the task artifact list and pass them in input_artifact_ids. Do not reuse consumed upload IDs. Artifacts selected from other tasks in the same tenant are copied into the new task.
       operationId: tasksCreate
       parameters:
         - $ref: '#/components/parameters/TaskProjectIdPath'
@@ -10544,9 +10559,13 @@ paths:
         '403':
           $ref: '#/components/responses/TasksForbidden'
         '404':
-          $ref: '#/components/responses/TasksNotFound'
+          description: TASK_NOT_FOUND, PROJECT_NOT_FOUND or NOT_FOUND for missing, deleted or inaccessible inputs or uploads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '409':
-          description: Conflict or illegal task state transition. SOURCE_CONTEXT_CHANGED if the captured primary repository changed or disappeared before the live branch check. Retry with the current binding.
+          description: SOURCE_CONTEXT_CHANGED if the selected repository is ambiguous, changed or no longer accessible. Refresh the repository selection before retrying. UPLOAD_NOT_READY or UPLOAD_ALREADY_CONSUMED for unusable uploads; ARTIFACT_NOT_FINALIZED for a file without a fixed revision.
           content:
             application/json:
               schema:
@@ -10558,7 +10577,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '422':
-          description: 'Validation error, SUBSCRIPTION_REQUIRED, COMPUTE_HOURS_EXHAUSTED, or SOURCE_REPOSITORY_EMPTY when the current primary matches the captured repository, its integration is active and explicitly declares list_branches: true, and the repository has no branches. This applies to drafts and explicit base branches; no task is created.'
+          description: VALIDATION_ERROR (including nonempty input_artifact_ids on a draft), SUBSCRIPTION_REQUIRED, COMPUTE_HOURS_EXHAUSTED or INPUT_ARTIFACT_NOT_AVAILABLE (error.details[].reason is unsupported_kind or identity_changed). SOURCE_REPOSITORY_EMPTY if the active integration supports listing branches but the repository is empty, even for drafts or an explicit base branch.
           content:
             application/json:
               schema:
@@ -10605,7 +10624,7 @@ paths:
       tags:
         - Tasks
       summary: List project activities
-      description: 'Only published rows are visible, ordered by private project_seq. Both feeds use the same AES-256-GCM tfc1 positional token and navigation. after selects nearest newer positions, before nearest older; data is always ASC. order=asc (default) bootstraps oldest, order=desc newest; cursor direction overrides order. next_cursor is the page maximum for after, prev_cursor the minimum for before. Complete multi-page after catch-up at has_more=false, advancing only fully applied prefixes. Tokens bind feed=project, tenant, project and generation; zero is valid and discovers the first publication via after. Deleting rows never invalidates a token, even above the remaining tail. Empty bootstrap uses MAX(project_seq) of published rows in the same repeatable-read snapshot as data and summary, or zero. The maximum is independent of kind/since/task visibility filters; the empty page has checked no matching rows through that position. Counters are never read for client positions. Empty continuation returns the exact input token twice, without advancement. Summary counts published rows in the same snapshot and since window with configured kind groups. Invalid structure returns 422 VALIDATION_ERROR; wrong feed/context, non-tfc1 tokens (including act_), corruption, unknown key or generation return 422 INVALID_CURSOR. Project numeric windows are unsupported. INVALID_CURSOR requires a full repeat of history with the same filters: explicit order=desc bootstrap, then before=prev_cursor to has_more=false with dedup. Save the bootstrap next_cursor separately; only a successful complete traversal confirms it for after catch-up, including concurrent publications. An intermediate error or filter change forbids confirmation. Empty bootstrap completes recovery; one nonempty newest page alone does not. See /~/api_docs/task-events.md for the full policy.'
+      description: 'Only published activities are visible. Both feeds use the same opaque tfc1 positional token and navigation. after selects nearest newer positions, before nearest older; data is always ASC. order=asc (default) bootstraps oldest, order=desc newest; cursor direction overrides order. next_cursor is the page maximum for after, prev_cursor the minimum for before. Complete multi-page after catch-up at has_more=false, advancing only fully applied prefixes. Tokens bind feed=project, tenant, project and generation; zero is valid and discovers the first publication via after. Deleting rows never invalidates a token, even above the remaining tail. An empty initial page points to the latest published position or zero, independent of filters. Empty continuation returns the exact input token twice, without advancement. Summary counts published activities in the same time window. Invalid structure returns 422 VALIDATION_ERROR; wrong feed/context, non-tfc1 tokens (including act_), corruption, unknown key or generation return 422 INVALID_CURSOR. Project numeric windows are unsupported. INVALID_CURSOR requires a full repeat of history with the same filters: explicit order=desc bootstrap, then before=prev_cursor to has_more=false with dedup. Save the bootstrap next_cursor separately; only a successful complete traversal confirms it for after catch-up, including concurrent publications. An intermediate error or filter change forbids confirmation. Empty bootstrap completes recovery; one nonempty newest page alone does not.'
       operationId: projectActivitiesList
       parameters:
         - $ref: '#/components/parameters/TaskProjectIdPath'
@@ -10689,7 +10708,7 @@ paths:
       tags:
         - Tasks
       summary: List project executions
-      description: Project dashboard execution feed. One row represents one execution enriched with task, agent, progress, latest publication, pagination, and status summary counts. Historical agent names use agentService.describeMany; dependency failures return 503/500 rather than unknown names.
+      description: Project dashboard execution feed. One row represents one execution enriched with task, agent, progress, latest publication, pagination, and status summary counts. If agent names cannot be retrieved, the request fails with 500 or 503.
       operationId: projectExecutionsList
       parameters:
         - $ref: '#/components/parameters/TaskProjectIdPath'
@@ -10815,13 +10834,13 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '500':
-          description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED. Source integrations or projects; operation is the failing port.method. Safe local details only; no debug or authorization/cache decision. Project lookup is classified locally as DEPENDENCY_UNAVAILABLE (503), DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED (500), with details[].source/operation set to projects / projectService.get.
+          description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED. The project or its source integration could not be queried. Dependency error.details[] entries contain source and operation.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '503':
-          description: DEPENDENCY_UNAVAILABLE. Source integrations or projects; operation is the failing port.method. No error is cached. Project lookup is classified locally as DEPENDENCY_UNAVAILABLE (503), DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED (500), with details[].source/operation set to projects / projectService.get.
+          description: DEPENDENCY_UNAVAILABLE. The project or its source integration could not be queried. Dependency error.details[] entries contain source and operation.
           content:
             application/json:
               schema:
@@ -10859,13 +10878,13 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '500':
-          description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED. Source integrations or projects; operation is the failing port.method. Safe local details only; no debug or authorization/cache decision. Project lookup is classified locally as DEPENDENCY_UNAVAILABLE (503), DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED (500), with details[].source/operation set to projects / projectService.get.
+          description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED. The project or its source integration could not be queried. Dependency error.details[] entries contain source and operation.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '503':
-          description: DEFAULT_BRANCH_UNAVAILABLE. Source integrations or projects; operation is the failing port.method. No error is cached. Project lookup is classified locally as DEPENDENCY_UNAVAILABLE (503), DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED (500), with details[].source/operation set to projects / projectService.get.
+          description: DEFAULT_BRANCH_UNAVAILABLE or DEPENDENCY_UNAVAILABLE. The project or its source integration could not be queried. Dependency error.details[] entries contain source and operation.
           content:
             application/json:
               schema:
@@ -10876,7 +10895,7 @@ paths:
       tags:
         - Tasks
       summary: Get project source capabilities
-      description: source_backend is the attached integration backend code. capabilities is the task-tracker UI projection from integration.capabilities.extras; publish_pull_request gates asynchronous task-owned PR publication.
+      description: source_backend is the attached integration backend code. capabilities.publish_pull_request indicates whether the project supports pull request publication.
       operationId: taskSourceCapabilitiesGet
       parameters:
         - $ref: '#/components/parameters/TaskProjectIdPath'
@@ -10901,13 +10920,13 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '500':
-          description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED. Source integrations or projects; operation is the failing port.method. Safe local details only; no debug or authorization/cache decision. Project lookup is classified locally as DEPENDENCY_UNAVAILABLE (503), DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED (500), with details[].source/operation set to projects / projectService.get.
+          description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED. The project or its source integration could not be queried. Dependency error.details[] entries contain source and operation.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/StandardErrorResponse'
         '503':
-          description: DEPENDENCY_UNAVAILABLE. Source integrations or projects; operation is the failing port.method. No error is cached. Project lookup is classified locally as DEPENDENCY_UNAVAILABLE (503), DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED (500), with details[].source/operation set to projects / projectService.get.
+          description: DEPENDENCY_UNAVAILABLE. The project or its source integration could not be queried. Dependency error.details[] entries contain source and operation.
           content:
             application/json:
               schema:
@@ -10925,7 +10944,7 @@ paths:
         - name: q
           in: query
           required: false
-          description: Case-insensitive substring search in label names under the database collation. Must be valid UTF-8, at most 100 Unicode code points before trimming. Trimmed empty values apply no filter; percent signs and underscores are literal.
+          description: Case-insensitive substring search in label names within the project. Must be valid UTF-8, at most 100 Unicode code points before trimming. Trimmed empty values apply no filter; percent signs and underscores are literal.
           schema:
             type: string
             maxLength: 100
@@ -10994,7 +11013,7 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          $ref: '#/components/responses/TasksLabelNameConflict'
         '422':
           $ref: '#/components/responses/TasksValidationError'
         '500':
@@ -11069,7 +11088,7 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          $ref: '#/components/responses/TasksLabelNameConflict'
         '422':
           $ref: '#/components/responses/TasksValidationError'
         '500':
@@ -11093,7 +11112,11 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: LABEL_IN_USE. Remove the label from tasks before deleting it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '500':
           $ref: '#/components/responses/TasksProjectDependencyError'
         '503':
@@ -11136,6 +11159,7 @@ paths:
       tags:
         - Tasks
       summary: Update task
+      description: Only supplied fields change. Send an empty label_ids array to remove all labels, or null to clear description, base_branch or external_issue_url. An empty request object or a change to workflow_status or lifecycle_status returns 422 VALIDATION_ERROR.
       operationId: taskUpdate
       parameters:
         - $ref: '#/components/parameters/TaskIdPath'
@@ -11166,14 +11190,17 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: TASK_LOCKED_BY_EXECUTION. Changing or clearing base_branch while an execution is active is not allowed. Sending the current value is allowed. No error.details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '422':
           $ref: '#/components/responses/TasksValidationError'
         '500':
           $ref: '#/components/responses/TasksProjectDependencyError'
         '503':
           $ref: '#/components/responses/TasksProjectDependencyUnavailable'
-      description: Update task
     delete:
       tags:
         - Tasks
@@ -11192,7 +11219,11 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: TASK_DELETE_BLOCKED_BY_ACTIVE_EXECUTIONS includes an array of execution IDs in error.details.active_execution_ids. PUBLICATION_IN_PROGRESS blocks deletion while a publication is in progress and omits error.details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '500':
           $ref: '#/components/responses/TasksProjectDependencyError'
         '503':
@@ -11202,6 +11233,7 @@ paths:
       tags:
         - Tasks
       summary: Close task
+      description: Close a task, including a draft, when it has no active executions. The workflow_status alone does not block closure. A publication in progress does not prevent closure.
       operationId: taskClose
       parameters:
         - $ref: '#/components/parameters/TaskIdPath'
@@ -11232,18 +11264,21 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: TASK_HAS_ACTIVE_EXECUTIONS. At least one execution is pending, queued, claimed, running or cancel_requested. No error.details or list of blocking executions is returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '500':
           $ref: '#/components/responses/TasksProjectDependencyError'
         '503':
           $ref: '#/components/responses/TasksProjectDependencyUnavailable'
-      description: Close task
   /tasks/entries/{id}/reopen:
     post:
       tags:
         - Tasks
       summary: Reopen task
-      description: 'Reactivation is serialized with retention for every saved Git resource. `409 GIT_RETENTION_RESOURCE_BUSY` returns `Retry-After: 1`. `409 GIT_RETENTION_CLEANUP_UNRESOLVED` returns `Retry-After: 1` for pending cleanup or `Retry-After: 60` for ambiguous cleanup requiring operator reconciliation; details identify `blocking_target_id` and `blocking_pin_id`. This fence lasts until confirmed cleanup closure, including after a lost DELETE response; elapsed time alone does not clear it. `503 GIT_RETENTION_LOCK_LOST` means the original database session/resource lock was lost; it returns `Retry-After: 1`. Retry the complete reopen request after the indicated delay. Lifecycle, activity and outbox writes share the original transaction and are never replayed individually on a replacement connection. A connection-loss error alone does not prove whether an in-flight commit took effect.'
+      description: Git cleanup may temporarily prevent reopening. For a response with Retry-After, retry the entire request after the indicated delay. If a response is lost, check the task's lifecycle status before retrying.
       operationId: taskReopen
       parameters:
         - $ref: '#/components/parameters/TaskIdPath'
@@ -11272,7 +11307,7 @@ paths:
         '500':
           $ref: '#/components/responses/TasksProjectDependencyError'
         '503':
-          description: 'GIT_RETENTION_LOCK_LOST: original database session/resource lock lost; retry the complete reopen request after Retry-After: 1. Also DEPENDENCY_UNAVAILABLE for required project resolution through projectService.get or project access. Dependency details[].source/operation use projects and projectService.get or the invoked projectService access method; no upstream payload or debug metadata is returned.'
+          description: 'GIT_RETENTION_LOCK_LOST: retry the complete request after Retry-After: 1. DEPENDENCY_UNAVAILABLE if project access cannot be checked. Dependency error.details[] entries contain source and operation.'
           headers:
             Retry-After:
               description: Retry delay in seconds for GIT_RETENTION_LOCK_LOST.
@@ -11375,7 +11410,11 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: EXECUTOR_BUSY. This agent has active executions on the task.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '500':
           $ref: '#/components/responses/TasksProjectDependencyError'
         '503':
@@ -11427,7 +11466,7 @@ paths:
       tags:
         - Tasks
       summary: List task activities
-      description: 'Only published activities are visible, ordered by per-task seq independently of internal IDs. Both feeds use tfc1 positional tokens: after selects nearest newer, before nearest older positions; ordinary data is ASC. order=asc (default) bootstraps oldest, order=desc newest; ignored with a cursor. On nonempty pages, next_cursor is the maximum page position for after, prev_cursor the minimum for before, in every mode. A token binds feed=task, tenant, task and generation. Position zero is valid and discovers first publication via after. Row existence is irrelevant: deletion never invalidates any token. Ordinary empty bootstrap uses MAX(seq) of published task rows in the same repeatable-read snapshot as data, or zero, independently of page filters. Never use allocation counters. Empty continuation returns the exact input token as both cursors, without advancement. Empty bootstrap does not create numeric P. Catch-up chains nearest newer after pages to has_more=false; only fully applied prefixes advance the confirmed cursor, including publications during traversal. Short/empty page length is not completion. Window mode requires inclusive positive window_from_seq/window_to_seq, difference at most 200 (maintenance_window_span). Missing boundary rows are allowed. Data is DESC, after is forbidden, order if supplied must be desc. Continue before=prev_cursor with identical bounds and filters. An empty first window page returns both tokens at min(window_to_seq, MAX(seq)), reading the task''s published tail on the same connection and repeatable-read snapshot as the page (0 without publications). has_more=false and full meta.window coverage, including covered_to_seq=window_to_seq, are unchanged. The clamped position may be below window_from_seq; that completed empty pass has no continuation. Newly formed tokens confirm no positions above the checked window or the snapshot''s published tail. Empty before continuation preserves the exact input token without reevaluating its position; previously issued tokens above the tail are not revoked. Window cursors serve only before continuation of the same pass and never advance the confirmed catch-up cursor or numeric P. Both cursors remain required strings on every page. before must be a task token with position inside the window. meta.window proves checked coverage including empty/filtered/deleted positions. Replace/delete local window contents only after continuous full coverage and has_more=false; errors or changed filters forbid partial replacement. INVALID_CURSOR on continuation discards accumulated pages and restarts the same window without before, once immediately. Empty/wrongly typed parameters, both directions or invalid window/order combinations return 422 VALIDATION_ERROR. Non-tfc1 formats (including act_ IDs), wrong feed/context/generation, corruption, unknown key or out-of-window position return 422 INVALID_CURSOR. Filters do not invalidate tokens. Keep nondecreasing numeric P from applied REST seq values separately from the confirmed token; WS advances neither. After INVALID_CURSOR, newest bootstrap with L=min seq,T=max seq requires filling [P+1,L-1] with completed consecutive bounded windows if L>P+1; then confirm its upper cursor and set P=max(P,T). Empty bootstrap retains P. Unknown P requires full before history to completion. Ordinary newest bootstrap alone does not guarantee completeness. Scheduled passes at least every five minutes combine tail catch-up and replacement windows up to saved P, even after empty catch-up. For open contexts without a loaded/saved range, buffer an extra newest page, then finish catch-up from the prior confirmed cursor before applying it and forming P/range. Its cursors never replace the confirmed cursor; failures discard the buffer and empty reads never invent P. Scope membership changes receive no WS notification. This interval is not a strict freshness bound. See /~/api_docs/task-events.md for the full client protocol and recovery policy.'
+      description: 'Only published activities are visible, ordered by per-task seq independently of internal IDs. Both feeds use tfc1 positional tokens: after selects nearest newer, before nearest older positions; ordinary data is ASC. order=asc (default) bootstraps oldest, order=desc newest; ignored with a cursor. On nonempty pages, next_cursor is the maximum page position for after, prev_cursor the minimum for before, in every mode. A token binds feed=task, tenant, task and generation. Position zero is valid and discovers first publication via after. Row existence is irrelevant: deletion never invalidates any token. An empty initial page points to the last published seq or zero, independent of filters. Empty continuation returns the exact input token as both cursors, without advancement. Empty bootstrap does not create numeric P. Catch-up chains nearest newer after pages to has_more=false; only fully applied prefixes advance the confirmed cursor, including publications during traversal. Short/empty page length is not completion. Window mode requires inclusive positive window_from_seq/window_to_seq, difference at most 200. Missing boundaries are allowed in the data. Data is DESC, after is forbidden, order if supplied must be desc. Continue before=prev_cursor with identical bounds and filters. An empty first window page returns both tokens at the lesser of window_to_seq and the last published seq (0 without publications). has_more=false and full meta.window coverage, including covered_to_seq=window_to_seq, are unchanged. The clamped position may be below window_from_seq; that completed empty pass has no continuation. Newly formed tokens confirm no positions above the checked window or the snapshot''s published tail. Empty before continuation preserves the exact input token without reevaluating its position; previously issued tokens above the tail are not revoked. Window cursors serve only before continuation of the same pass and never advance the confirmed catch-up cursor or numeric P. Both cursors remain required strings on every page. before must be a task token with position inside the window. meta.window proves checked coverage including empty/filtered/deleted positions. Replace/delete local window contents only after continuous full coverage and has_more=false; errors or changed filters forbid partial replacement. INVALID_CURSOR on continuation discards accumulated pages and restarts the same window without before, once immediately. Empty/wrongly typed parameters, both directions or invalid window/order combinations return 422 VALIDATION_ERROR. Non-tfc1 formats (including act_ IDs), wrong feed/context/generation, corruption, unknown key or out-of-window position return 422 INVALID_CURSOR. Filters do not invalidate tokens. Keep nondecreasing numeric P from applied REST seq values separately from the confirmed token; After INVALID_CURSOR, newest bootstrap with L=min seq,T=max seq requires filling [P+1,L-1] with completed consecutive bounded windows if L>P+1; then confirm its upper cursor and set P=max(P,T). Empty bootstrap retains P. Unknown P requires full before history to completion. An initial page of the newest activities alone does not guarantee completeness.'
       operationId: taskActivitiesList
       parameters:
         - $ref: '#/components/parameters/TaskIdPath'
@@ -11448,7 +11487,7 @@ paths:
             minimum: 1
         - name: window_to_seq
           in: query
-          description: Inclusive positive upper seq boundary; to-from must be at most maintenance_window_span (200).
+          description: Inclusive positive upper seq boundary; to-from must be at most 200.
           schema:
             type: integer
             minimum: 1
@@ -11527,14 +11566,14 @@ paths:
       tags:
         - Tasks
       summary: Add task comment
-      description: 'Atomically creates the full comment and optionally an iteration with input artifact snapshots. VALIDATION_ERROR (422) covers invalid input lists, nonempty inputs without create_iteration: true, and a missing required or invalid Idempotency-Key for any comment. Selection references this task''s artifacts. With cross-task import enabled, accessible artifacts from other tasks in this tenant are copied into this task for all its executions. For a new request, a missing, deleted or inaccessible source returns 404 NOT_FOUND, including a source that disappears after preflight. A source task or project reassignment within the tenant returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=identity_changed). New comments on closed tasks return 409 TASK_CLOSED. Reusing a key with different request content, including a key used for direct iteration creation, returns 409 IDEMPOTENCY_KEY_CONFLICT. With create_iteration=true, a missing/invalid saved source context or Git grant, or a changed attached repository, returns `409 SOURCE_CONTEXT_CHANGED` without creating the comment or iteration. Upload promotion, activity, iteration and imported copies commit together; failures before commit roll back all writes. Only attachment_upload_ids require object mutexes; contention returns 503 ARTIFACT_STORAGE_UNAVAILABLE and may be retried. An exception releasing a mutex after commit returns 5xx but keeps the accepted operation and flushes deferred signals; retry the same key and body to retrieve it. Storage accounting runs after successful unlock and is reconciled by cron-project-artifact-usage if unlock failed.'
+      description: The comment, attachments, imported artifacts and optional iteration are accepted together. If iteration creation fails, the comment is not saved. With create_iteration=true, omitting iteration_executors or sending [] selects all assigned agents. If none are assigned, send an explicit list of project agents or the request returns 422 VALIDATION_ERROR. After a timeout or 5xx, retry with the same Idempotency-Key and body if a key was supplied.
       operationId: taskCommentCreate
       parameters:
         - $ref: '#/components/parameters/TaskIdPath'
         - name: Idempotency-Key
           in: header
           required: false
-          description: Required for nonempty input_artifact_ids or attachment_upload_ids; optional otherwise. Always applies, including to plain comments. An empty header is treated as absent. With nonempty input_artifact_ids, a missing or empty key returns 422 VALIDATION_ERROR with message "Idempotency-Key is required for input artifacts". With only attachment_upload_ids, a missing or empty key returns 422 VALIDATION_ERROR with message "Idempotency-Key is required for attachment uploads". The sorted unique upload set participates in the fingerprint; omission equals an empty list. Structural ID/list validation precedes replay. Upload state checks follow replay under the task lock. Otherwise, a missing or empty key creates a new comment and optional iteration on each request. Nonempty keys must contain 1 to 128 printable ASCII characters without spaces; invalid keys return 422 VALIDATION_ERROR without writes. Scoped to this task, not the author, and shared by plain comments, comments with iterations and direct iterations. A different normalized request or operation returns 409 IDEMPOTENCY_KEY_CONFLICT. Generate a unique key for each new submission (for example, UUIDv4); reuse it only to retry that submission. Repeating the same key and normalized body returns the original comment_activity_id, iteration_id and initially accepted execution_ids with 201, without new records, events or realtime signals. Plain comment replay returns iteration_id null and execution_ids []. Replay precedes mutable task, input and executor revalidation, including on a closed task, but still requires current access. Another authorized user may replay the request; the original author is preserved. Body is trimmed; executor and artifact ID order is ignored for fingerprinting.
+          description: Required for nonempty input_artifact_ids or attachment_upload_ids; optional otherwise. Always applies, including to plain comments. An empty header is treated as absent. With nonempty input_artifact_ids, a missing or empty key returns 422 VALIDATION_ERROR with message "Idempotency-Key is required for input artifacts". With only attachment_upload_ids, a missing or empty key returns 422 VALIDATION_ERROR with message "Idempotency-Key is required for attachment uploads". The sorted unique upload set participates in the fingerprint; omission equals an empty list. Structural ID/list validation precedes replay. An accepted replay does not recheck upload state. Otherwise, a missing or empty key creates a new comment and optional iteration on each request. Nonempty keys must contain 1 to 128 printable ASCII characters without spaces; invalid keys return 422 VALIDATION_ERROR without writes. Scoped to this task, not the author, and shared by plain comments, comments with iterations and direct iterations. A different normalized request or operation returns 409 IDEMPOTENCY_KEY_CONFLICT. Generate a unique key for each new submission (for example, UUIDv4); reuse it only to retry that submission. Repeating the same key and normalized body returns the original comment_activity_id, iteration_id and initially accepted execution_ids with 201, without new records, events or realtime signals. Plain comment replay returns iteration_id null and execution_ids []. Replay precedes mutable task, input and executor revalidation, including on a closed task, but still requires current access. Another authorized user may replay the request; the original author is preserved. Body is trimmed; executor and artifact ID order is ignored for fingerprinting.
           schema:
             type: string
             minLength: 0
@@ -11565,13 +11604,13 @@ paths:
         '403':
           $ref: '#/components/responses/TasksForbidden'
         '404':
-          $ref: '#/components/responses/TasksNotFound'
+          $ref: '#/components/responses/TasksInputNotFound'
         '409':
           $ref: '#/components/responses/TasksAttachmentConflict'
         '410':
           $ref: '#/components/responses/TasksAttachmentExpired'
         '422':
-          $ref: '#/components/responses/TasksExecutionStartRejected'
+          $ref: '#/components/responses/TasksIterationRejected'
         '500':
           $ref: '#/components/responses/TasksBillingDependencyError'
         '503':
@@ -11581,7 +11620,7 @@ paths:
       tags:
         - Tasks
       summary: List task iterations
-      description: 'Returns source execution and agent IDs without a directory lookup. Source-agent names are resolved only when building execution context. Project access failures remain local DEPENDENCY_*. Pagination requires integer page >= 1 and per_page from 1 to 100 (defaults: 1 and 20). Invalid values or an unrepresentable pagination offset return 422 VALIDATION_ERROR with field-level details. These rules also apply when filtering by ids[].'
+      description: 'Returns source execution and agent IDs without agent names. Pagination requires integer page >= 1 and per_page from 1 to 100 (defaults: 1 and 20). Invalid values or an unrepresentable pagination offset return 422 VALIDATION_ERROR with field-level details. These rules also apply when filtering by ids[].'
       operationId: taskIterationsList
       parameters:
         - $ref: '#/components/parameters/TaskIdPath'
@@ -11630,14 +11669,14 @@ paths:
       tags:
         - Tasks
       summary: Create task iteration
-      description: Selection references this task's artifacts. With cross-task import enabled, accessible artifacts from other tasks in this tenant are copied into this task for all its executions. For a new request, a missing, deleted or inaccessible source returns 404 NOT_FOUND, including a source that disappears after preflight. A source task or project reassignment within the tenant returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=identity_changed). A missing/invalid saved source context or Git grant, or a changed attached repository, returns `409 SOURCE_CONTEXT_CHANGED` without creating an iteration. Upload promotion, activity, iteration and imported copies commit together; failures before commit roll back all writes. Only attachment_upload_ids require object mutexes; contention returns 503 ARTIFACT_STORAGE_UNAVAILABLE and may be retried. An exception releasing a mutex after commit returns 5xx but keeps the accepted operation and flushes deferred signals; retry the same key and body to retrieve it. Storage accounting runs after successful unlock and is reconciled by cron-project-artifact-usage if unlock failed.
+      description: Both manual and retry create a new iteration and new executions for the specified project agents. Neither inherits executors, input artifacts, draft attachments or a source execution. Select existing files with input_artifact_ids, including attachments from a draft. The iteration, uploads and imported artifacts are accepted together. After a timeout or 5xx, retry with the same Idempotency-Key and body if a key was supplied.
       operationId: taskIterationCreate
       parameters:
         - $ref: '#/components/parameters/TaskIdPath'
         - name: Idempotency-Key
           in: header
           required: false
-          description: Required for nonempty input_artifact_ids or attachment_upload_ids; optional otherwise. An empty header is treated as absent. With nonempty input_artifact_ids, a missing or empty key returns 422 VALIDATION_ERROR with message "Idempotency-Key is required for input artifacts". Otherwise, a missing or empty key creates a new iteration on each request. Nonempty keys must contain 1 to 128 printable ASCII characters without spaces; invalid keys return 422 VALIDATION_ERROR. These rules apply to both manual and retry triggers. Scoped to this task, not the author, and shared with all comment request keys, including plain comments; same key with a different fingerprint or operation returns 409 IDEMPOTENCY_KEY_CONFLICT. Repeating the same key and body after a timeout safely returns 201 with the previously accepted iteration and the initially accepted execution_ids before mutable task/input/executor revalidation, including on a closed task. Replay still requires current access, preserves the original author and creates no records, events or realtime signals. Mutable iteration fields such as status, completed_at and updated_at may reflect current state; the original HTTP response is not stored and byte-for-byte JSON equality is not guaranteed. With only attachment_upload_ids, a missing or empty key returns 422 VALIDATION_ERROR with message "Idempotency-Key is required for attachment uploads". The sorted unique upload set participates in the fingerprint; omission equals an empty list. Structural ID/list validation precedes replay. Upload state checks follow replay under the task lock. Leading and trailing whitespace in reason is trimmed before fingerprinting and storage; differences inside the reason remain significant.
+          description: Required for nonempty input_artifact_ids or attachment_upload_ids; optional otherwise. An empty header is treated as absent. With nonempty input_artifact_ids, a missing or empty key returns 422 VALIDATION_ERROR with message "Idempotency-Key is required for input artifacts". Otherwise, a missing or empty key creates a new iteration on each request. Nonempty keys must contain 1 to 128 printable ASCII characters without spaces; invalid keys return 422 VALIDATION_ERROR. These rules apply to both manual and retry triggers. Scoped to this task, not the author, and shared with all comment request keys, including plain comments; same key with a different fingerprint or operation returns 409 IDEMPOTENCY_KEY_CONFLICT. Repeating the same key and body after a timeout safely returns 201 with the previously accepted iteration and the initially accepted execution_ids before mutable task/input/executor revalidation, including on a closed task. Replay still requires current access, preserves the original author and creates no records, events or realtime signals. Mutable iteration fields such as status, completed_at and updated_at may reflect current state; the original HTTP response is not stored and byte-for-byte JSON equality is not guaranteed. With only attachment_upload_ids, a missing or empty key returns 422 VALIDATION_ERROR with message "Idempotency-Key is required for attachment uploads". The sorted unique upload set participates in the fingerprint; omission equals an empty list. Structural ID/list validation precedes replay. An accepted replay does not recheck upload state. Leading and trailing whitespace in reason is trimmed before fingerprinting and storage; differences inside the reason remain significant.
           schema:
             type: string
             minLength: 0
@@ -11668,13 +11707,13 @@ paths:
         '403':
           $ref: '#/components/responses/TasksForbidden'
         '404':
-          $ref: '#/components/responses/TasksNotFound'
+          $ref: '#/components/responses/TasksInputNotFound'
         '409':
           $ref: '#/components/responses/TasksAttachmentConflict'
         '410':
           $ref: '#/components/responses/TasksAttachmentExpired'
         '422':
-          $ref: '#/components/responses/TasksExecutionStartRejected'
+          $ref: '#/components/responses/TasksIterationRejected'
         '500':
           $ref: '#/components/responses/TasksBillingDependencyError'
         '503':
@@ -11878,7 +11917,7 @@ paths:
       tags:
         - Tasks
       summary: Delete an ordinary task artifact
-      description: Returns `409 ARTIFACT_IN_USE` when a protecting publication refers to this row in a live task and visible project, including when protection is detected again under the deletion lock.
+      description: Delete an unprotected artifact. If it belongs to an execution, wait for that execution to finish.
       operationId: taskArtifactDelete
       parameters:
         - $ref: '#/components/parameters/TaskArtifactIdPath'
@@ -11892,7 +11931,11 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: ARTIFACT_IN_USE if protected by a publication, ARTIFACT_NOT_DELETABLE for git_bundle, or ARTIFACT_EXECUTION_ACTIVE if the associated execution is not yet terminal. These checks apply in that order. All three errors omit error.details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '429':
           $ref: '#/components/responses/TasksRateLimited'
         '500':
@@ -11931,7 +11974,11 @@ paths:
         '403':
           $ref: '#/components/responses/TasksForbidden'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: ARTIFACT_PURGE_ALREADY_IN_PROGRESS. Another purge is active for this tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '422':
           $ref: '#/components/responses/TasksValidationError'
         '429':
@@ -11941,7 +11988,7 @@ paths:
       tags:
         - Tasks
       summary: Get artifact purge progress
-      description: Returns a purge job while it remains in the operational history. Terminal jobs are retained from `finished_at` for `artifact_retention.purge_job_retention_days` (30 days by default), then the daily retention task prunes them and this operation returns `PURGE_JOB_NOT_FOUND`.
+      description: Terminal purge jobs remain available for 30 days by default after finished_at. Once a job expires, the operation returns 404 PURGE_JOB_NOT_FOUND.
       operationId: taskArtifactPurgeGet
       parameters:
         - $ref: '#/components/parameters/TaskArtifactPurgeIdPath'
@@ -12002,9 +12049,17 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: SHARE_LINK_LIMIT_EXCEEDED. The artifact has reached its active share link limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '422':
-          $ref: '#/components/responses/TasksValidationError'
+          description: ARTIFACT_NOT_SHAREABLE or VALIDATION_ERROR (including invalid ttl_seconds).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '429':
           $ref: '#/components/responses/TasksRateLimited'
         '500':
@@ -12130,7 +12185,7 @@ paths:
                     required:
                       - data
         '404':
-          description: Uniform NOT_FOUND / Not found response for malformed, unknown, expired or revoked tokens; missing or unshareable artifacts; missing tasks, project mismatch or absent/deleted projects; missing tenant of the share link; missing/unavailable immutable revisions (including storage mismatch or HEAD 404); expiry or revocation before atomic access acceptance by the database clock.
+          description: Uniform NOT_FOUND / Not found response for malformed, unknown, expired or revoked tokens; missing or unshareable artifacts; missing tasks, project mismatch or absent/deleted projects; missing tenant of the share link; missing or unavailable immutable revisions; expiry or revocation before access is granted.
           content:
             application/json:
               schema:
@@ -12252,6 +12307,7 @@ paths:
       tags:
         - Tasks
       summary: Request task execution cancellation
+      description: 'Cancellation is immediate for pending or queued executions (data.status = cancelled). For claimed or running executions, data.status = cancel_requested. This is not terminal: the next status can be cancelled, completed, failed, or queued after a retryable failure with attempts remaining. Read the execution to confirm its outcome before retrying.'
       operationId: taskExecutionCancel
       parameters:
         - $ref: '#/components/parameters/TaskExecutionIdPath'
@@ -12263,7 +12319,7 @@ paths:
               $ref: '#/components/schemas/TaskExecutionCancelRequestBody'
       responses:
         '200':
-          description: Execution cancellation state.
+          description: data.status is cancelled for pending or queued, or cancel_requested for claimed or running.
           content:
             application/json:
               schema:
@@ -12282,14 +12338,17 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: EXECUTION_ILLEGAL_STATE_TRANSITION for cancel_requested, completed, failed or cancelled. Repeating a previously accepted request can return this error. No error.details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '422':
           $ref: '#/components/responses/TasksValidationError'
         '500':
           $ref: '#/components/responses/TasksProjectDependencyError'
         '503':
           $ref: '#/components/responses/TasksProjectDependencyUnavailable'
-      description: Request task execution cancellation
   /tasks/artifacts/{id}/download:
     get:
       tags:
@@ -12328,7 +12387,7 @@ paths:
       tags:
         - Tasks
       summary: List task publications
-      description: Returns journal records ordered by created_at DESC, id DESC, enriched with target_key, is_current and target_publications_count for grouping into target cards. The page fields, grouping projection and total share one consistent database snapshot. Changes between separate requests are allowed; grouping does not collapse or remove journal records.
+      description: Returns journal records ordered by created_at DESC, id DESC, enriched with target_key, is_current and target_publications_count for grouping into target cards. The page fields, grouping projection and total share one consistent snapshot. Changes between separate requests are allowed; grouping does not collapse or remove journal records.
       operationId: taskPublicationsList
       parameters:
         - $ref: '#/components/parameters/TaskIdPath'
@@ -12397,7 +12456,7 @@ paths:
               $ref: '#/components/schemas/TaskPublicationCreateRequestBody'
       responses:
         '201':
-          description: Publication created, or the original idempotent record returned unchanged. New capability records start pending.
+          description: New manual publications start in created. New capability publications start in pending; success is pr_created for pull_request and published for upload and external_link. An idempotent replay returns the original publication with its current status.
           content:
             application/json:
               schema:
@@ -12416,9 +12475,17 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: IDEMPOTENCY_KEY_CONFLICT for a key reused with different content, PUBLICATION_IN_PROGRESS for a conflicting active publication, ARTIFACT_NOT_FINALIZED for an unfinalized file, or SOURCE_CONTEXT_CHANGED for an invalid or changed pull request source.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '422':
-          $ref: '#/components/responses/TasksValidationError'
+          description: VALIDATION_ERROR or IMPLEMENTATION_SELECTOR_REQUIRED when agent_id is omitted and multiple implementations are eligible for a capability pull request. For the latter, error.details lists candidates with a string agent_id and a nullable agent_name. NO_PUBLISHABLE_RESULT (without error.details) if the task is closed to capability publication or a pull request lacks an eligible branch, confirmed commit or base branch. ARTIFACT_NOT_AVAILABLE may be returned for an unavailable file.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '500':
           $ref: '#/components/responses/TasksProjectDependencyError'
         '503':
@@ -12461,7 +12528,11 @@ paths:
         '404':
           $ref: '#/components/responses/TasksChangesNotFound'
         '422':
-          $ref: '#/components/responses/TasksValidationError'
+          description: VALIDATION_ERROR or IMPLEMENTATION_SELECTOR_REQUIRED when agent_id is omitted and multiple implementations are available for viewing changes. For the latter, error.details lists candidates with a string agent_id and a nullable agent_name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '500':
           $ref: '#/components/responses/TasksChangesDependencyError'
         '503':
@@ -12536,7 +12607,11 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: PUBLICATION_SYSTEM_MANAGED. The publication cannot be edited manually.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '422':
           $ref: '#/components/responses/TasksValidationError'
         '500':
@@ -12573,7 +12648,11 @@ paths:
         '404':
           $ref: '#/components/responses/TasksNotFound'
         '409':
-          $ref: '#/components/responses/TasksConflict'
+          description: PUBLICATION_IN_PROGRESS. Wait for publication to finish before withdrawing it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
         '422':
           $ref: '#/components/responses/TasksValidationError'
   /tasks/entries/{id}/results:
@@ -12582,7 +12661,7 @@ paths:
         - Tasks
       summary: List available execution results
       operationId: taskResultsList
-      description: Latest available result per lane/agent by default; false returns history. Counts use the filtered selection. Database evidence only, without storage probes. attachment, log and git_bundle never form a result, regardless of result_metadata. Configuration can only narrow the result-eligible kinds; it cannot include these kinds.
+      description: Latest available result per lane/agent by default; false returns history. Counts use the filtered selection. Artifact kinds attachment, log and git_bundle never form a result.
       parameters:
         - name: id
           in: path
@@ -12618,7 +12697,7 @@ paths:
             default: 20
       responses:
         '200':
-          description: Latest available result per lane/agent by default; false returns history. Counts use the filtered selection. Database evidence only, without storage probes. attachment, log and git_bundle never form a result, regardless of result_metadata. Configuration can only narrow the result-eligible kinds; it cannot include these kinds.
+          description: Latest available result per lane/agent by default; false returns history. Counts use the filtered selection. Artifact kinds attachment, log and git_bundle never form a result.
           content:
             application/json:
               schema:
@@ -12639,8 +12718,6 @@ paths:
           $ref: '#/components/responses/TasksForbidden'
         '404':
           $ref: '#/components/responses/TasksNotFound'
-        '409':
-          $ref: '#/components/responses/TasksConflict'
         '422':
           $ref: '#/components/responses/TasksValidationError'
         '500':
@@ -12653,7 +12730,7 @@ paths:
         - Tasks
       summary: Read an execution result
       operationId: taskResultGet
-      description: 404 NOT_FOUND for foreign executions; RESULT_NOT_AVAILABLE for an owned execution without a representation. Git state belongs only to its saved execution_id.
+      description: Read the result for this execution only, including its own Git state when available.
       parameters:
         - name: id
           in: path
@@ -12667,7 +12744,7 @@ paths:
             $ref: '#/components/schemas/TaskExecutionId'
       responses:
         '200':
-          description: 404 NOT_FOUND for foreign executions; RESULT_NOT_AVAILABLE for an owned execution without a representation. Git state belongs only to its saved execution_id.
+          description: The requested execution result.
           content:
             application/json:
               schema:
@@ -12684,9 +12761,7 @@ paths:
         '403':
           $ref: '#/components/responses/TasksForbidden'
         '404':
-          $ref: '#/components/responses/TasksNotFound'
-        '409':
-          $ref: '#/components/responses/TasksConflict'
+          $ref: '#/components/responses/TasksResultNotFound'
         '422':
           $ref: '#/components/responses/TasksValidationError'
         '500':
@@ -12699,7 +12774,7 @@ paths:
         - Tasks
       summary: List result artifacts
       operationId: taskResultArtifactsList
-      description: Canonical pagination excludes attachment/log/git_bundle and unavailable database records. Git-only results return an empty list. Storage outages do not hide stored results.
+      description: Canonical pagination excludes attachment/log/git_bundle and unavailable artifacts. Git-only results return an empty list. Storage outages do not hide stored results.
       parameters:
         - name: id
           in: path
@@ -12728,7 +12803,7 @@ paths:
             default: 20
       responses:
         '200':
-          description: Canonical pagination excludes attachment/log/git_bundle and unavailable database records. Git-only results return an empty list. Storage outages do not hide stored results.
+          description: Canonical pagination excludes attachment/log/git_bundle and unavailable artifacts. Git-only results return an empty list. Storage outages do not hide stored results.
           content:
             application/json:
               schema:
@@ -12748,9 +12823,7 @@ paths:
         '403':
           $ref: '#/components/responses/TasksForbidden'
         '404':
-          $ref: '#/components/responses/TasksNotFound'
-        '409':
-          $ref: '#/components/responses/TasksConflict'
+          $ref: '#/components/responses/TasksResultNotFound'
         '422':
           $ref: '#/components/responses/TasksValidationError'
         '500':
@@ -12808,8 +12881,6 @@ paths:
           $ref: '#/components/responses/TasksForbidden'
         '404':
           $ref: '#/components/responses/TasksNotFound'
-        '409':
-          $ref: '#/components/responses/TasksConflict'
         '422':
           $ref: '#/components/responses/TasksValidationError'
         '500':
@@ -12919,6 +12990,7 @@ paths:
                     - ru
                     - uk
                     - zh
+                    - it
                   default: en
                   description: Preferred locale for the pending account and setup invitation email. Omission defaults to en; explicit null or empty values are rejected.
                 project_ids:
@@ -17473,7 +17545,7 @@ components:
             - custom_prompt
     StandardResponse:
       type: object
-      description: Canonical success envelope used by ResponseFormatter and App.success. Automatic wrapping applies to HTTP 2xx by default; HTTP 204 has no body. Routes with options.api_response.raw=true bypass the envelope. An existing status field bypasses wrapping and field hiding, although debug metrics may still be appended.
+      description: Standard success response. HTTP 204 has no body.
       properties:
         status:
           type: string
@@ -17481,13 +17553,13 @@ components:
             - success
           description: Fixed success marker.
         data:
-          description: 'Unconstrained business payload: object, array, scalar or null, as documented by the endpoint. Explicit data=null is preserved during automatic wrapping; App.success omits data when null.'
+          description: The operation defines the payload, which may be an object, array, scalar or null.
         meta:
-          description: Optional endpoint-defined metadata, conventionally an object such as PaginationMeta. Automatic wrapping copies any nonempty meta value without enforcing a type and omits empty or null values.
+          description: Optional metadata such as pagination information.
         debug:
           type: object
           nullable: true
-          description: System metrics added when the module config.debug setting is true (default true).
+          description: Optional diagnostic information.
       required:
         - status
     ErrorDetails:
@@ -17503,7 +17575,7 @@ components:
           description: Human-readable error message.
           example: Validation failed
         details:
-          description: Optional public details from AbstractHttpException context.details. Ordinary errors below HTTP 500 may expose arrays, objects or scalars; null and unsupported values are omitted. Ordinary HTTP 5xx errors omit details. The exact codes DEPENDENCY_UNAVAILABLE, DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION and DEPENDENCY_FAILED, or context.api_response.dependency_details=true, expose only a nonempty list of DependencyErrorDetail entries, including for HTTP 500/503. Invalid entries and extra fields are removed; details is omitted if none remain. context.api_response.debug=false suppresses ordinary details, but still permits filtered dependency details when dependency handling applies. Validation errors conventionally use a list of ValidationErrorItem entries.
+          description: Optional information specific to the error code. Validation errors typically list the affected fields. For dependency errors, including HTTP 500 and 503, details may contain a list of source and operation identifiers. Other server errors omit details.
           anyOf:
             - type: array
               description: Validation errors or filtered dependency identifiers.
@@ -17525,7 +17597,7 @@ components:
     DependencyErrorDetail:
       type: object
       additionalProperties: false
-      description: Public identifiers supplied by the consumer adapter; never an upstream payload. Only valid source/operation pairs from the context.details list are retained.
+      description: Identifies the dependency and operation associated with the error.
       properties:
         source:
           type: string
@@ -17536,13 +17608,12 @@ components:
           type: string
           pattern: ^[A-Za-z][A-Za-z0-9]{0,127}\.[A-Za-z][A-Za-z0-9]{0,127}(?![\s\S])
           maxLength: 257
-          example: billingEnforcementService.checkExecutionStart
       required:
         - source
         - operation
     StandardErrorResponse:
       type: object
-      description: Canonical error envelope emitted by ErrorResponder. AbstractHttpException controls its error code, public message, HTTP status and headers. The four dependency error codes listed in ErrorDetails, context.api_response.dependency_details=true, or context.api_response.debug=false suppress debug metadata, exception paths, line numbers and traces regardless of config.debug. Previous exceptions and the presentation declarations are not serialized by ErrorResponder. Routes explicitly configured with options.api_response.raw=true use their protocol error payload instead of this envelope. The existing App.error helper constructs this envelope directly and does not apply ErrorResponder's exception privacy rules.
+      description: Standard error response. Use error.code to identify the error. The operation documents when error.details is present and how to interpret it.
       properties:
         status:
           type: string
@@ -17554,13 +17625,13 @@ components:
         debug:
           type: object
           nullable: true
-          description: System metrics and exception file/line/trace when config.debug is true, unless suppressed by ErrorResponder's dependency or privacy rules. App.error adds system metrics only.
+          description: Optional diagnostic information. May be omitted for sensitive errors.
       required:
         - status
         - error
     PaginationMeta:
       type: object
-      description: Pagination metadata returned by the paginationHelper.buildMeta(total, limit, offset) port. Total and offset are normalized to at least zero, and limit to at least one. Conversion from page/per_page is available separately through fromPageParams(), which clamps per_page to 1..100.
+      description: Pagination metadata. Refer to each operation for its page size limits.
       properties:
         total:
           type: integer
@@ -17569,7 +17640,7 @@ components:
         limit:
           type: integer
           minimum: 1
-          description: Page size; buildMeta does not impose an upper bound.
+          description: Page size.
         offset:
           type: integer
           minimum: 0
@@ -18073,6 +18144,7 @@ components:
             - ru
             - uk
             - zh
+            - it
           description: Preferred locale used for email notifications.
         status:
           type: string
@@ -21566,7 +21638,7 @@ components:
         size_bytes:
           type: integer
           minimum: 1
-          description: Declared byte length; maximum from artifact_uploads.max_size_bytes (default 52428800).
+          description: Declared byte length; default maximum 52428800.
         content_type:
           type: string
           minLength: 1
@@ -21674,7 +21746,7 @@ components:
       additionalProperties: true
     TaskExecutionActivityError:
       type: object
-      description: Public activity error after associative JSON decoding and storage. Unlike the intended callback object entries, details entries can be objects or arrays; an empty input object is returned as []. No nested object restoration is applied.
+      description: Activity error details can contain objects or arrays. Empty objects are returned as [].
       properties:
         code:
           type: string
@@ -21686,7 +21758,7 @@ components:
         retryable:
           type: boolean
         details:
-          description: Present when supplied and non-null. The callback also accepts named entries, so this can be an array or an object map. Values are objects or arrays with opaque contents; empty objects become arrays, including details:[{}] -> details:[[]].
+          description: Present when supplied and non-null. Can be an array or an object map. Values are objects or arrays with opaque contents; empty objects become arrays, including details:[{}] -> details:[[]].
           oneOf:
             - type: array
               items:
@@ -21711,7 +21783,7 @@ components:
         - closed
     TaskWorkflowStatus:
       type: string
-      description: Workflow status of a task (`tasks.workflow_status`). This is the only task-status dimension for task UI. `ready_to_publish` means the iteration ended with an outcome accepted as successful by the system. It confirms neither the presence, review, finality nor publication of any type of result. `review` is not part of this enum.
+      description: Workflow status of a task (`workflow_status`). This is the only task-status dimension for task UI. `ready_to_publish` means the iteration ended with an outcome accepted as successful by the system. It confirms neither the presence, review, finality nor publication of any type of result. `review` is not part of this enum.
       enum:
         - draft
         - queued
@@ -21724,7 +21796,7 @@ components:
         - cancelled
     TaskExecutionStatus:
       type: string
-      description: Status of one task execution (`task_executions.status`). Execution values such as `pending` and `completed` are not task workflow statuses and must not be used to override `tasks.workflow_status`.
+      description: Status of a single execution. Execution values such as `pending` and `completed` are not task workflow statuses and must not be used to override `workflow_status`.
       enum:
         - pending
         - queued
@@ -21736,7 +21808,7 @@ components:
         - cancelled
     TaskIterationStatus:
       type: string
-      description: Status of one task iteration (`task_iterations.status`). An iteration is created in `queued` and can only transition to the terminal `completed`, `failed`, or `cancelled` states. Iterations have no intermediate in-progress status; clients must use execution status or `tasks.workflow_status` for claimed/running UI state.
+      description: Status of a single iteration. An iteration is created in `queued` and can only transition to the terminal `completed`, `failed`, or `cancelled` states. Iterations have no intermediate in-progress status; clients must use execution status or `workflow_status` for claimed/running UI state.
       enum:
         - queued
         - completed
@@ -22115,7 +22187,7 @@ components:
     TaskIterationResponseData:
       type: object
       additionalProperties: false
-      description: Public iteration projection, also used by task.latest_iteration and activity feeds. Input selection includes encoded input_artifact_ids and viewer-independent input_artifacts with pinned metadata and encoded source IDs. Raw snapshots, storage references, persisted replay data, request keys and fingerprints are internal. source is always present, including null. Its links may disappear after physical deletion (ON DELETE SET NULL). timeline_owner_agent_id is fixed at creation and survives agent/execution deletion; use it or activity.timeline_scope for routing.
+      description: Iteration details, also used by task.latest_iteration and activity feeds. input_artifacts includes fixed metadata and source IDs. source is always present but may be null. Source references may disappear after deletion. timeline_owner_agent_id is fixed at creation and survives agent/execution deletion; use it or activity.timeline_scope for routing.
       properties:
         id:
           $ref: '#/components/schemas/TaskIterationId'
@@ -22133,7 +22205,7 @@ components:
               enum:
                 - null
         timeline_owner_agent_id:
-          description: Conversation owner, inherited from the trigger iteration, its execution agent, or the source execution's iteration owner (falling back to the source agent), then a sole executor. Null means no single owner (multi-executor broadcast, initial or manual iteration), never pending resolution. Present in REST, latest_iteration and task.iteration.updated.
+          description: Conversation owner, inherited from the trigger iteration, its execution agent, or the source execution's iteration owner (falling back to the source agent), then a sole executor. Null means no single owner (multi-executor broadcast, initial or manual iteration), never pending resolution.
           anyOf:
             - allOf:
                 - $ref: '#/components/schemas/AgentId'
@@ -22267,15 +22339,15 @@ components:
           type: string
           nullable: true
           maxLength: 64
-          description: Runner pool bucket selected for dispatch eligibility.
+          description: Required execution pool.
         runner_region:
           type: string
           nullable: true
           maxLength: 64
-          description: Runner region bucket selected for dispatch eligibility.
+          description: Required execution region.
         runner_capabilities:
           type: array
-          description: Normalized runner capabilities required for this execution.
+          description: Capabilities required for this execution.
           items:
             type: string
         claimed_at:
@@ -22726,7 +22798,7 @@ components:
         - message
     TaskActivityBaseData:
       type: object
-      description: Strict public contracts for known kinds, written only by scenario recorders. Required payload fields are always present; declared metadata remains extensible. Unknown kinds are accepted exclusively by TaskUnknownActivity and retain their payloads. Author attribution uses actor_type/actor_id; scope never identifies an author or executor. Envelope name fields remain absent. The two public feeds and shared WS DTO strip undeclared top-level payload keys for known kinds, including port-supplied values; declared metadata contents remain untouched. Domain event delivery does not create activities, regardless of the activity_projected flag. This also applies to task.comment_created and repeated event deliveries. See /~/api_docs/task-events.md for the writer and payload matrix.
+      description: Known activity kinds have a defined set of payload fields and extensible metadata. Unknown kinds retain their payloads. Use actor_type and actor_id for authorship; timeline_scope does not identify the author or executor.
       properties:
         id:
           $ref: '#/components/schemas/TaskActivityId'
@@ -22735,7 +22807,7 @@ components:
           format: int64
           minimum: 1
           nullable: true
-          description: Per-task publication position. Always non-null in feeds and WS; creation DTOs may return null while awaiting publication. Deduplicate by id; activity.id is never a cursor, before or after publication.
+          description: Per-task publication position. Always non-null in feeds; creation responses may return null while awaiting publication. Deduplicate by id; activity.id is never a cursor, before or after publication.
         iteration_id:
           nullable: true
           description: 'Nullable iteration reference: ON DELETE SET NULL clears it on physical iteration deletion. This differs from the historical execution_id.'
@@ -22882,7 +22954,7 @@ components:
               type: integer
               minimum: 1
               nullable: false
-              description: 'Per-task publication sequence of the item''s own task, identical to the value in that task''s feed and WS. Not a project-wide order: project order is the private project_seq carried only inside cursors.'
+              description: Per-task publication sequence of the item's own task, identical to the value in that task's feed. Use cursors to navigate the project feed.
             iteration_id: {}
             execution_id: {}
             actor_type: {}
@@ -22930,14 +23002,14 @@ components:
                       nullable: true
                       enum:
                         - null
-      description: Project feed omits timeline_scope, keeps task_id, forces body=null except agent_message, and actor_id=null for system/runner. Kinds are selected by configured significant/success/error lists; schema coverage does not imply every kind appears with default filters.
+      description: Project feed omits timeline_scope, keeps task_id, forces body=null except agent_message, and actor_id=null for system/runner. Default filters do not include every activity kind.
     TaskProjectActivityListResponseData:
       type: array
       items:
         $ref: '#/components/schemas/TaskProjectActivityResponseData'
     TaskActivityPayload:
       type: object
-      description: Kind-specific payload restrictions are applied to the whole activity by TaskActivityBaseData.oneOf. Empty payloads are JSON objects for every kind, including unknown kinds, in these two feeds and the common WS DTO.
+      description: Kind-specific payload restrictions are applied to the whole activity by TaskActivityBaseData.oneOf. Empty payloads are JSON objects for every kind, including unknown kinds, in both feeds.
     TaskExecutorAssignedActivityPayload:
       type: object
       properties:
@@ -22950,19 +23022,19 @@ components:
       type: object
       required:
         - agent_id
-      description: Content of execution_queued activities from current enqueue and runner-retry paths. Envelope iteration_id and execution_id are guaranteed on every enqueue/retry path. agent_id identifies the executor; routing uses timeline_scope, not this hint. This is distinct from task_execution.queued domain event data.
+      description: Queued activities include iteration_id and execution_id on both initial and retry attempts. agent_id identifies the executor. Use timeline_scope to route the activity.
       properties:
         agent_id:
           $ref: '#/components/schemas/AgentId'
         attempt:
           type: integer
           minimum: 0
-          description: Present on runner failure or orphan requeue; omitted on initial enqueue.
+          description: Present on retry; omitted on the initial attempt.
         retryable:
           type: boolean
           enum:
             - true
-          description: Present on runner failure or orphan requeue; omitted on initial enqueue.
+          description: Present on retry; omitted on the initial attempt.
       additionalProperties: false
     TaskIterationCreatedActivityPayload:
       type: object
@@ -22994,7 +23066,7 @@ components:
           $ref: '#/components/schemas/TaskActivityMetadata'
       additionalProperties: false
     TaskExecutionProgressPercent:
-      description: The callback validates but does not cast this value. Public activity JSON preserves an integer in 0..100, null (also when omitted), or the accepted string verbatim. Strings may contain a decimal integer in 0..100 with an optional plus sign and surrounding spaces, tabs, CR, LF or vertical tabs; negative zero is also accepted. The empty string is accepted as an optional value and remains empty. FE must handle these forms before displaying a percentage; the public projection preserves the callback value.
+      description: The activity preserves an integer in 0..100, null (also when omitted), or the accepted string verbatim. Strings may contain a decimal integer in 0..100 with an optional plus sign and surrounding spaces, tabs, CR, LF or vertical tabs; negative zero is also accepted. The empty string is accepted as an optional value and remains empty. Handle these forms before displaying a percentage.
       oneOf:
         - type: integer
           nullable: true
@@ -23026,7 +23098,7 @@ components:
         metadata:
           type: object
           additionalProperties: true
-          description: Present only if the callback supplies metadata; other keys are extensible without business guarantees.
+          description: Optional metadata; other keys are extensible without business guarantees.
       required:
         - error
       additionalProperties: false
@@ -23084,10 +23156,10 @@ components:
         metadata:
           allOf:
             - $ref: '#/components/schemas/TaskAgentMessageActivityMetadata'
-          description: Present only if the callback supplies non-null metadata. Object keys and list items are extensible without business guarantees.
+          description: Optional non-null metadata. Object keys and list items are extensible without business guarantees.
       additionalProperties: false
     TaskAgentMessageActivityMetadata:
-      description: The message callback accepts both object metadata and lists. Nonempty lists are preserved; empty metadata is returned as {}. Attachments are reserved and normalized only in the object form. This does not widen progress/completion metadata.
+      description: Message metadata may be an object or a list. Nonempty lists are preserved; empty metadata is returned as {}. Attachments are reserved and normalized only in the object form. This does not widen progress/completion metadata.
       oneOf:
         - $ref: '#/components/schemas/TaskActivityMetadata'
         - type: array
@@ -23100,11 +23172,11 @@ components:
           type: string
           nullable: true
           maxLength: 10000
-          description: Present only when the completion callback supplies result_summary; text is opaque, not structured git data.
+          description: Optional result summary; text is opaque, not structured git data.
         metadata:
           allOf:
             - $ref: '#/components/schemas/TaskActivityMetadata'
-          description: Present only if the callback supplies metadata; other keys are extensible without business guarantees.
+          description: Optional metadata; other keys are extensible without business guarantees.
       additionalProperties: false
     TaskTaskCreatedActivityPayload:
       type: object
@@ -23149,7 +23221,7 @@ components:
       maxProperties: 0
       additionalProperties: false
     TaskUserCommentActivityPayload:
-      description: Empty object or attachment metadata. Text is in task/WS body; project body is null. Project visibility depends on the configured activity kind filter.
+      description: Empty object or attachment metadata. Text is in the task activity body; project body is null. Project visibility depends on the configured activity kind filter.
       type: object
       properties:
         metadata:
@@ -23190,7 +23262,7 @@ components:
           nullable: true
     TaskExecutionCancelledActivityPayload:
       type: object
-      description: Immediate cancellation writes reason. Runner acknowledgement writes source=runner and optional message; cancellation watchdog writes source=watchdog. Lease/orphan outcomes use execution_runner_unavailable instead.
+      description: Immediate cancellation includes reason. A subsequent confirmation includes source and may include a message.
       additionalProperties: false
       properties:
         reason:
@@ -23202,10 +23274,10 @@ components:
           enum:
             - runner
             - watchdog
-          description: Present on runner acknowledgement or cancellation watchdog.
+          description: Identifies how cancellation was confirmed.
         message:
           type: string
-          description: Present only when the runner acknowledgement includes a message.
+          description: Optional cancellation confirmation message.
       oneOf:
         - required:
             - reason
@@ -24072,7 +24144,7 @@ components:
         - payload
     TaskActivityCursorMeta:
       type: object
-      description: Both cursors are opaque sequence boundaries, independent of row existence. next_cursor is the maximum position, prev_cursor the minimum on nonempty pages, regardless of data order. Ordinary task and project data is ASC; windows are DESC and continue before=prev_cursor. Finish only at has_more=false. Both cursors are required strings on every page, including empty pages. Ordinary empty bootstrap positions come from the same consistent snapshot as data. An empty first window page returns both tokens at min(window_to_seq, MAX(seq)), using the published task tail on the same connection and repeatable-read snapshot (0 without publications). meta.window is unchanged. Empty continuation returns the exact input token without reevaluating its position; previously issued tokens are not revoked. Window cursors only serve before continuation of the same pass and never advance the confirmed catch-up cursor or numeric P. Tokens are never activity IDs. See task-events.md.
+      description: Both cursors are opaque sequence boundaries, independent of row existence. next_cursor is the maximum position, prev_cursor the minimum on nonempty pages, regardless of data order. Ordinary task and project data is ASC; windows are DESC and continue before=prev_cursor. Finish only at has_more=false. Both cursors are required strings on every page, including empty pages. Ordinary empty bootstrap positions come from the same consistent snapshot as data. An empty first window page returns both tokens at min(window_to_seq, the last published seq), using the published task tail (0 without publications). meta.window is unchanged. Empty continuation returns the exact input token without reevaluating its position; previously issued tokens are not revoked. Window cursors only serve before continuation of the same pass and never advance the confirmed catch-up cursor or numeric P. Tokens are never activity IDs.
       properties:
         has_more:
           type: boolean
@@ -24126,7 +24198,7 @@ components:
     TaskFeedCursor:
       type: string
       pattern: ^tfc1\.[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]+$
-      description: Opaque AES-256-GCM sequence boundary binding feed (task or project), tenant, task or project, position and contract generation. Position zero is valid; no row must exist at the position. Tokens cannot cross feeds or contexts. Non-tfc1 formats including act_ IDs are rejected. Filter-independent; clients keep separate confirmed tokens per filter context. Keys are shared by all instances; removing a key invalidates its tokens and requires full resynchronization.
+      description: Opaque sequence boundary specific to the feed (task or project), tenant, task or project, position and contract generation. Position zero is valid; no row must exist at the position. Tokens cannot cross feeds or contexts. Non-tfc1 formats including act_ IDs are rejected. Keep separate confirmed tokens per filter. If a cursor becomes invalid, resynchronize.
     TaskProjectActivityCursorMeta:
       type: object
       required:
@@ -24157,7 +24229,7 @@ components:
               enum:
                 - null
         execution_ids:
-          description: Complete accepted list at response time; executions are created synchronously in the same transaction.
+          description: All execution IDs accepted with this request.
           type: array
           items:
             $ref: '#/components/schemas/TaskExecutionId'
@@ -24171,7 +24243,7 @@ components:
         iteration:
           $ref: '#/components/schemas/TaskIterationResponseData'
         execution_ids:
-          description: Complete accepted list at response time; executions are created synchronously in the same transaction.
+          description: All execution IDs accepted with this request.
           type: array
           items:
             $ref: '#/components/schemas/TaskExecutionId'
@@ -24448,7 +24520,7 @@ components:
         matched_count:
           type: integer
           minimum: 0
-          description: Number of artifacts in the immutable job snapshot, including rows whose executions are non-terminal and will be skipped by the worker.
+          description: Number of artifacts in the immutable job snapshot, including rows skipped because their executions are still active.
       required:
         - id
         - status
@@ -24475,7 +24547,7 @@ components:
         deleted_count:
           type: integer
           minimum: 0
-          description: Number of artifact database rows deleted. A row is included even when its synchronous object-storage deletion failed.
+          description: Number of artifacts removed from the catalog, even if object-storage deletion failed.
         skipped_protected_count:
           type: integer
           minimum: 0
@@ -24557,7 +24629,7 @@ components:
               type: integer
               minimum: 0
               nullable: true
-              description: Metadata hint; runner callback values may differ from the object. Preview must limit actual bytes read.
+              description: Metadata hint; actual file size may differ. Preview must limit actual bytes read.
             created_at:
               $ref: '#/components/schemas/TaskDateTime'
         download:
@@ -24620,6 +24692,8 @@ components:
       properties:
         ttl_seconds:
           type: integer
+          default: 86400
+          description: Lifetime in seconds. Omit for 24 hours; null is invalid.
           minimum: 3600
           maximum: 259200
     TaskArtifactShareCreateResponseData:
@@ -24636,7 +24710,7 @@ components:
         url:
           type: string
           nullable: true
-          description: Share page URL with a fragment (artifact_share.page_url + '#' + token); null when page_url is empty.
+          description: Share page URL with the token in its fragment, or null if no share page is available.
         expires_at:
           $ref: '#/components/schemas/TaskDateTime'
         created_by:
@@ -24669,7 +24743,7 @@ components:
           minimum: 0
           description: Number of successful public resolves, each issuing a download URL.
         last_accessed_at:
-          description: Database UTC time at access acceptance, after acquiring the link row lock.
+          description: UTC time when access was granted.
           allOf:
             - $ref: '#/components/schemas/TaskNullableDateTime'
         created_by:
@@ -25116,18 +25190,18 @@ components:
         attachment_upload_ids:
           type: array
           uniqueItems: true
-          description: Finalized, unexpired uploads owned by the current user in this tenant and project. Empty is equivalent to omission. Configurable maximum defaults to 20; expanded activity metadata must also fit 4096 bytes. Consumed atomically with task creation.
+          description: Finalized, unexpired uploads owned by the current user in this tenant and project. Empty is equivalent to omission. Up to 20 uploads by default; attachment metadata must fit 4096 bytes. Each upload is consumed once and becomes an attachment artifact. With start_immediately=true these are also inputs to the initial iteration. Draft attachments must be selected by artifact ID for a later iteration.
           items:
             $ref: '#/components/schemas/TaskArtifactUploadId'
         input_artifact_ids:
           type: array
           maxItems: 100
           uniqueItems: true
-          description: Artifacts to copy into the new task for the first iteration; empty is equivalent to omission. Requires effective start_immediately=true (the default) and cross_task_enabled=true, otherwise 422 and 404 respectively. The combined selection with uploads must fit execution_inputs.max_artifacts. Existing artifacts do not enter task.attachments.
+          description: Copy file, report, preview, diff, attachment or external_link artifacts from other tasks in the same tenant into the new task for its first iteration. Source project access is required; missing, deleted or inaccessible sources return 404 NOT_FOUND. Copies are available to all participants and executions of the target task, even without source access. They are not task attachments. Empty equals omitted. A nonempty list requires start_immediately=true (default); drafts return 422 VALIDATION_ERROR. Select at most 100 inputs including uploads.
           items:
             $ref: '#/components/schemas/TaskArtifactId'
         source_activity_id:
-          description: Agent message from a non-deleted task in the same project and tenant. Omitted and null values are equivalent. Invalid sources return 422 VALIDATION_ERROR with details[].field = source_activity_id before creation. Source validity is checked once before the creation transaction; deletion after that check does not prevent creation of the historical reference.
+          description: Agent message from a non-deleted task in the same project and tenant. Omitted and null values are equivalent. Invalid sources return 422 VALIDATION_ERROR with details[].field = source_activity_id before creation. Deleting the source after validation does not remove the historical reference.
           anyOf:
             - allOf:
                 - $ref: '#/components/schemas/TaskActivityId'
@@ -25158,6 +25232,7 @@ components:
           items:
             $ref: '#/components/schemas/AgentId'
         base_branch:
+          description: If omitted or null, a Git task uses the repository's default branch at launch. A draft keeps null until first launch. Without a repository, the value stays null.
           type: string
           nullable: true
           maxLength: 200
@@ -25173,25 +25248,29 @@ components:
         - executors
     TaskUpdateRequestBody:
       type: object
-      description: PATCH supports title, description, base_branch, external_issue_url, and label_ids only. Agent assignment changes are managed through /tasks/entries/{id}/agents.
+      description: Only title, description, base_branch, external_issue_url and label_ids can be updated. Omitted fields remain unchanged. Manage agents through /tasks/entries/{id}/agents.
       minProperties: 1
       properties:
         title:
           type: string
           maxLength: 200
         description:
+          description: Send null to clear the description.
           type: string
           nullable: true
           maxLength: 1000000
         base_branch:
+          description: Send null to clear the saved branch. The next Git launch uses the repository's default branch.
           type: string
           nullable: true
           maxLength: 200
         external_issue_url:
+          description: Send null to clear the external issue URL.
           type: string
           nullable: true
           maxLength: 1000
         label_ids:
+          description: Replaces all task labels. Send [] to remove all labels.
           type: array
           maxItems: 20
           items:
@@ -25220,7 +25299,7 @@ components:
           type: string
           minLength: 1
           maxLength: 50
-          description: At most 50 bytes before normalization. Saved after PHP trim; the normalized value must not be empty. Unique within the project, case- and accent-insensitively.
+          description: At most 50 bytes before normalization. Saved after trimming surrounding whitespace; the normalized value must not be empty. Unique within the project, case- and accent-insensitively.
         color:
           type: string
           pattern: ^#[0-9a-fA-F]{6}$
@@ -25234,7 +25313,7 @@ components:
           type: string
           minLength: 1
           maxLength: 50
-          description: At most 50 bytes before normalization. Saved after PHP trim; the normalized value must not be empty. Unique within the project, case- and accent-insensitively.
+          description: At most 50 bytes before normalization. Saved after trimming surrounding whitespace; the normalized value must not be empty. Unique within the project, case- and accent-insensitively.
         color:
           type: string
           pattern: ^#[0-9a-fA-F]{6}$
@@ -25247,7 +25326,7 @@ components:
         - agent_id
     TaskCommentCreateRequestBody:
       type: object
-      description: 'When the comment creates an iteration, source_execution_id optionally selects the implementation whose branch the invoked agents should use. Nonempty input_artifact_ids require create_iteration: true and an Idempotency-Key header. Empty input_artifact_ids are equivalent to omitting the field. Idempotency-Key applies to every comment, regardless of the normalized create_iteration flag, in a task-wide key space shared with direct iterations.'
+      description: 'When the comment creates an iteration, source_execution_id optionally selects a Git branch from an execution of this task, without copying its inputs. A missing execution returns 404 NOT_FOUND; one from another task or tenant returns 422 SOURCE_EXECUTION_INVALID. Plain comments do not use this selection. Nonempty input_artifact_ids require create_iteration: true and an Idempotency-Key header. Empty input_artifact_ids are equivalent to omitting the field. Idempotency-Key applies to every comment, regardless of the normalized create_iteration flag, in a task-wide key space shared with direct iterations.'
       properties:
         body:
           type: string
@@ -25258,6 +25337,7 @@ components:
           description: Whether to create an iteration. Legacy values 1, "1" and "true" normalize to true; 0, "0", "false" and null normalize to false before validation of input artifacts, Idempotency-Key and request fingerprinting.
         iteration_executors:
           type: array
+          description: With create_iteration=true, omission and [] use all agents assigned to the task. If none are assigned, this returns 422 VALIDATION_ERROR. An explicit list selects only those project agents. No prior task assignment is needed or created.
           items:
             $ref: '#/components/schemas/AgentId'
         source_execution_id:
@@ -25268,23 +25348,24 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/TaskArtifactUploadId'
-          description: Finalized, unexpired staged uploads owned by the current user in this task's tenant and project. Empty equals omitted. Limited by artifact_uploads.max_attachments_per_request (default 20) and 4096 bytes of expanded activity metadata. Requires Idempotency-Key even for a plain comment. When creating an iteration, uploads plus input_artifact_ids must not exceed min(100, execution_inputs.max_artifacts). Promoted artifacts become this iteration's inputs, without inheriting attachments from earlier comments. Plain comments accept uploads without an iteration.
+          description: Finalized, unexpired staged uploads owned by the current user in this task's tenant and project. Empty equals omitted. Up to 20 uploads and 4096 bytes of attachment metadata. Nonempty lists require Idempotency-Key. Plain comments can also attach uploads. When creating an iteration these attachments become inputs. Select at most 100 inputs including uploads. Attachments from earlier comments are not inherited.
         input_artifact_ids:
           type: array
           uniqueItems: true
           maxItems: 100
-          description: Unique encoded artifact IDs selected for this iteration. Selection references this task's artifacts directly. With TASK_EXECUTION_INPUT_CROSS_TASK_ENABLED=true, an artifact from another live task in the same tenant can be imported if the actor has source-project access. The copy references the same revision or URL and is available to all executions of the target task and its participants, even without source access. Allowed kinds are file, report, preview, diff, attachment (immutable stored revisions) and external_link (URL only). Inaccessible/foreign-tenant/missing/deleted sources return 404 NOT_FOUND; unsupported kind returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=unsupported_kind); missing immutable revision returns 409 ARTIFACT_NOT_FINALIZED. Source ACL revocation or disabling the flag does not revoke existing copies. Replay reuses the accepted decision without new copies and still requires target access. derived_from, publications and source_execution_id remain same-task. Nonempty inputs require create_iteration=true.
+          description: References artifacts of this task directly. Artifacts from other live tasks in the same tenant are copied into this task if the caller has source project access. The copy references the same revision or URL and is available to all executions of the target task and its participants, even without source access. Allowed kinds are file, report, preview, diff, attachment (immutable stored revisions) and external_link (URL only). Inaccessible/foreign-tenant/missing/deleted sources return 404 NOT_FOUND; unsupported kind returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=unsupported_kind); missing immutable revision returns 409 ARTIFACT_NOT_FINALIZED. Losing access to the source does not revoke existing copies. Replay reuses the accepted decision without new copies and still requires target access. derived_from, publications and source_execution_id remain same-task. Nonempty inputs require create_iteration=true.
           items:
             $ref: '#/components/schemas/TaskArtifactId'
       required:
         - body
     TaskIterationCreateRequestBody:
       type: object
-      description: Explicit input selection is a set. Requires Idempotency-Key when nonempty. Replay precedes input/executor revalidation and returns the accepted iteration and execution_ids. New retry iterations do not inherit inputs.
+      description: manual and retry record different reasons for starting a new iteration. retry does not require a previous failure. Both require explicit executor_agent_ids and inherit no previous inputs. Optional source_execution_id selects a Git branch from this task, without copying files or requiring a terminal execution. A missing execution returns 404 NOT_FOUND; one from another task or tenant returns 422 SOURCE_EXECUTION_INVALID. Nonempty input or upload lists require Idempotency-Key.
       properties:
         trigger_type:
           $ref: '#/components/schemas/TaskManualIterationTrigger'
         executor_agent_ids:
+          description: Select agents in the task project. Prior assignment to the task is not required.
           type: array
           minItems: 1
           items:
@@ -25301,9 +25382,9 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/TaskArtifactUploadId'
-          description: Finalized, unexpired staged uploads owned by the current user in this task's tenant and project. Empty equals omitted. Limited by artifact_uploads.max_attachments_per_request (default 20) and 4096 bytes of expanded activity metadata. Requires Idempotency-Key. Uploads plus input_artifact_ids must not exceed min(100, execution_inputs.max_artifacts). Promoted artifacts become this iteration's inputs, without inheriting attachments from earlier comments.
+          description: Finalized, unexpired staged uploads owned by the current user in this task's tenant and project. Empty equals omitted. Up to 20 uploads and 4096 bytes of attachment metadata. Nonempty lists require Idempotency-Key. When creating an iteration these attachments become inputs. Select at most 100 inputs including uploads. Attachments from earlier comments are not inherited.
         input_artifact_ids:
-          description: Unique encoded artifact IDs selected for this iteration. Selection references this task's artifacts directly. With TASK_EXECUTION_INPUT_CROSS_TASK_ENABLED=true, an artifact from another live task in the same tenant can be imported if the actor has source-project access. The copy references the same revision or URL and is available to all executions of the target task and its participants, even without source access. Allowed kinds are file, report, preview, diff, attachment (immutable stored revisions) and external_link (URL only). Inaccessible/foreign-tenant/missing/deleted sources return 404 NOT_FOUND; unsupported kind returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=unsupported_kind); missing immutable revision returns 409 ARTIFACT_NOT_FINALIZED. Source ACL revocation or disabling the flag does not revoke existing copies. Replay reuses the accepted decision without new copies and still requires target access. derived_from, publications and source_execution_id remain same-task.
+          description: References artifacts of this task directly. Artifacts from other live tasks in the same tenant are copied into this task if the caller has source project access. The copy references the same revision or URL and is available to all executions of the target task and its participants, even without source access. Allowed kinds are file, report, preview, diff, attachment (immutable stored revisions) and external_link (URL only). Inaccessible/foreign-tenant/missing/deleted sources return 404 NOT_FOUND; unsupported kind returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=unsupported_kind); missing immutable revision returns 409 ARTIFACT_NOT_FINALIZED. Losing access to the source does not revoke existing copies. Replay reuses the accepted decision without new copies and still requires target access. derived_from, publications and source_execution_id remain same-task.
           type: array
           uniqueItems: true
           maxItems: 100
@@ -25330,7 +25411,7 @@ components:
           capability: '#/components/schemas/TaskCapabilityPublicationCreateRequestBody'
     TaskManualPublicationCreateRequestBody:
       type: object
-      description: Upload requires exactly one artifact_id or external_url. Other types require a URL and forbid artifact_id. Existing manual URL rules are retained. Upload accepts exactly one of artifact_id or artifact_ids (ordered, 1–100 unique file/report/preview/diff artifacts). A one-element array is equivalent to artifact_id. external_url is mutually exclusive. Set order and composition survive retry, recovery, withdrawal and loss; aggregate provenance is server-derived. attachment is not publishable; selection returns 422 VALIDATION_ERROR with `details[].field=artifact_ids` and `details[].reason=unsupported_kind`.
+      description: Manual publications start in created and are not processed automatically. For upload, provide exactly one of artifact_id, artifact_ids (1–100 unique files in display order) or external_url. Other types require external_url and forbid both artifact fields. Eligible files are file, report, preview and diff. Selecting an attachment returns 422 VALIDATION_ERROR with details[].field=artifact_ids and details[].reason=unsupported_kind.
       properties:
         mode:
           type: string
@@ -25377,7 +25458,7 @@ components:
     TaskCapabilityPublicationCreateRequestBody:
       type: object
       additionalProperties: false
-      description: System-managed fields are forbidden. PR permits agent_id; upload requires artifact_id and forbids agent_id, execution_id and external_url; external_link requires an absolute HTTPS URL without userinfo and optionally accepts execution_id, agent_id and external_id. Exactly one file may be selected. Idempotency-Key is required for upload/external_link and optional for PR. A PR request without a key reuses the existing decision for the same result, destination and iteration, including failed status, without another dispatch. A new attempt after failure requires a new Idempotency-Key. A repeat with the same key always returns the original record, including failed status. Upload accepts exactly one of artifact_id or artifact_ids (ordered, 1–100 unique file/report/preview/diff artifacts). A one-element array is equivalent to artifact_id. external_url is mutually exclusive. Set order and composition survive retry, recovery, withdrawal and loss; aggregate provenance is server-derived. attachment is not publishable; selection returns 422 VALIDATION_ERROR with `details[].field=artifact_ids` and `details[].reason=unsupported_kind`.
+      description: Capability publications start in pending. pull_request succeeds with pr_created; supply agent_id when multiple implementations are eligible. upload succeeds with published and accepts exactly one of artifact_id or artifact_ids (1–100 unique file, report, preview or diff IDs in display order). A one-element array is equivalent to artifact_id. Attachments return 422 VALIDATION_ERROR with details[].field=artifact_ids and details[].reason=unsupported_kind. external_link requires an absolute HTTPS URL with a host and no user credentials. It may include execution_id, agent_id and external_id. The platform validates and stores the URL without fetching it or copying its content. published confirms registration, not reachability. Idempotency-Key is required for upload and external_link and optional for pull_request.
       oneOf:
         - properties:
             publication_type:
@@ -25427,9 +25508,9 @@ components:
           required:
             - external_url
           not:
-            required:
-              - artifact_id
             anyOf:
+              - required:
+                  - artifact_id
               - required:
                   - artifact_ids
       properties:
@@ -25451,6 +25532,7 @@ components:
           $ref: '#/components/schemas/TaskArtifactId'
         external_url:
           type: string
+          pattern: ^https://[^/@?#\s]+(?:[/?#]|$)
           format: uri
           maxLength: 1000
         external_id:
@@ -27625,67 +27707,67 @@ components:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksAttachmentExpired:
-      description: UPLOAD_EXPIRED, including expiry while waiting for the staged mutex. All acceptance writes roll back.
+      description: UPLOAD_EXPIRED. An upload expired before acceptance. No attachments are consumed.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksAttachmentConflict:
-      description: TASK_CLOSED, IDEMPOTENCY_KEY_CONFLICT, SOURCE_CONTEXT_CHANGED, ARTIFACT_NOT_FINALIZED, UPLOAD_ALREADY_CONSUMED or UPLOAD_NOT_READY. No partial consumption before commit.
+      description: TASK_CLOSED, IDEMPOTENCY_KEY_CONFLICT (key reused for another request), SOURCE_CONTEXT_CHANGED (the task's repository or access grant changed), ARTIFACT_NOT_FINALIZED, UPLOAD_ALREADY_CONSUMED or UPLOAD_NOT_READY. Attachments are accepted together or not at all.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksChangesNotFound:
-      description: CHANGES_NOT_AVAILABLE when Git Mirror rejects the request and no applicable fallback exists; TASK_NOT_FOUND or PROJECT_NOT_FOUND for an absent task or project.
+      description: CHANGES_NOT_AVAILABLE when no diff is available; TASK_NOT_FOUND or PROJECT_NOT_FOUND for a missing task or project.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksChangesDependencyError:
-      description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED. Git Mirror configuration, contract or failed reads retain their original HTTP 500 code when fallback is absent or artifact storage prevents retrieval. Public details contain source runners and operation gitMirrorControlService.getDiff. Required directory failures may use source agent or projects, operation agentService.describeMany, assignmentService.listByProject or projectService.get. Public details[].source/operation contain only local identifiers. Owner messages, internal classes, traces and debug metadata are omitted.
+      description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED while checking the diff, project or agent information. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksChangesUnavailable:
-      description: GIT_MIRROR_UNAVAILABLE when Git Mirror is temporarily unavailable and no fallback exists. Also returned when artifact storage fails while retrieving an existing fallback after a temporary mirror failure or confirmed mirror project, repository or commit absence. Storage failure messages and causes are not exposed. Public dependency details contain source runners and operation gitMirrorControlService.getDiff. DEPENDENCY_UNAVAILABLE may also originate in the required directory lookup, source agent or projects, operation agentService.describeMany, assignmentService.listByProject or projectService.get. Public details[].source/operation contain only local identifiers.
+      description: GIT_MIRROR_UNAVAILABLE if the diff is temporarily unavailable and no fallback can be read. DEPENDENCY_UNAVAILABLE if project or agent information is temporarily unavailable. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksDirectoryDependencyUnavailable:
-      description: DEPENDENCY_UNAVAILABLE. Required directory lookup failed; source agent or projects, operation agentService.describeMany, assignmentService.listByProject or projectService.get. No partial list or incomplete context is returned. Public details[].source/operation contain only these local identifiers.
+      description: DEPENDENCY_UNAVAILABLE. Cannot currently check project or agent information. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksDirectoryDependencyError:
-      description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED. Required directory lookup failed; source agent or projects, operation agentService.describeMany, assignmentService.listByProject or projectService.get. Malformed results never mean absence. Public details[].source/operation contain only these local identifiers; provider text and debug are omitted.
+      description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED while checking project or agent information. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksSnapshotDependencyUnavailable:
-      description: DEPENDENCY_UNAVAILABLE. Project activity snapshot lookup via projectService.getIncludingDeleted is classified locally with source projects, operation projectService.getIncludingDeleted. A confirmed missing project may omit enrichment; dependency failures stop the operation. Public details contain only source and operation; no upstream payload or debug metadata is returned.
+      description: DEPENDENCY_UNAVAILABLE. Cannot currently check project information for this activity. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksSnapshotDependencyError:
-      description: DEPENDENCY_CONFIGURATION_ERROR (port or method unavailable), DEPENDENCY_CONTRACT_VIOLATION (invalid result or undocumented owner 4xx), or DEPENDENCY_FAILED (other owner failure). Project activity snapshot lookup is classified locally with source projects, operation projectService.getIncludingDeleted. A confirmed missing project may omit enrichment; dependency failures stop the operation. Public details contain only source and operation; no upstream payload or debug metadata is returned.
+      description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED while checking project information for this activity. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksProjectDependencyError:
-      description: DEPENDENCY_CONFIGURATION_ERROR (port or method unavailable), DEPENDENCY_CONTRACT_VIOLATION (invalid result or undocumented owner 4xx), or DEPENDENCY_FAILED (other owner failure). Required project resolution through projectService.get or project access failed. Local details[].source/operation use projects and projectService.get or the invoked projectService access method. Public details contain only source and operation; no upstream payload or debug metadata is returned.
+      description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED while checking project information or access rights. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksProjectDependencyUnavailable:
-      description: DEPENDENCY_UNAVAILABLE. Required project resolution through projectService.get or project access failed. Local details[].source/operation use projects and projectService.get or the invoked projectService access method. Public details contain only source and operation; no upstream payload or debug metadata is returned.
+      description: DEPENDENCY_UNAVAILABLE. Cannot currently check project information or access rights. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
@@ -27708,14 +27790,53 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
-    TasksConflict:
-      description: 'Conflict or illegal task state transition. For EXECUTION_ALREADY_TERMINAL on an existing execution, find the element of error.details[] whose field is "status" and read its value (completed, failed or cancelled); do not rely on its position. Example element: {"field":"status","value":"cancelled", "message":"Execution status is cancelled"}. If the execution disappears during download reauthorization, no details are available. Other conflict or lease errors do not promise a final status.'
+    TasksLabelNameConflict:
+      description: TASK_LABEL_NAME_CONFLICT. The normalized name is already used in this project. error.details is an array with field (name) and message.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
+    TasksResultNotFound:
+      description: NOT_FOUND if the execution is missing or belongs to another task. RESULT_NOT_AVAILABLE if the execution belongs to this task but has no result to display, even if it has finished. Neither error includes error.details.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StandardErrorResponse'
+    TasksInputNotFound:
+      description: NOT_FOUND if a selected upload belongs to another user or project, an input artifact is missing, deleted or inaccessible, or the specified source execution does not exist. A missing task or project may also return TASK_NOT_FOUND or PROJECT_NOT_FOUND.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StandardErrorResponse'
+    TasksIterationRejected:
+      description: VALIDATION_ERROR (including no executors or a missing required Idempotency-Key), SUBSCRIPTION_REQUIRED or COMPUTE_HOURS_EXHAUSTED. INPUT_ARTIFACT_NOT_AVAILABLE includes error.details[].reason (unsupported_kind or identity_changed). When creating an iteration, SOURCE_EXECUTION_INVALID means the source execution belongs to another task or tenant. ITERATION_AGENTS_NOT_IN_PROJECT lists agents outside the project; its field is executor_agent_ids even for comments. Both return an array in error.details.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StandardErrorResponse'
+          examples:
+            invalidSource:
+              value:
+                status: error
+                error:
+                  code: SOURCE_EXECUTION_INVALID
+                  message: Source execution is invalid
+                  details:
+                    - field: source_execution_id
+                      message: Source execution does not belong to this task and tenant
+            invalidExecutors:
+              value:
+                status: error
+                error:
+                  code: ITERATION_AGENTS_NOT_IN_PROJECT
+                  message: Iteration executors must belong to the task project
+                  details:
+                    - field: executor_agent_ids
+                      message: Agents must belong to the task project
+                      agent_ids:
+                        - agt_aB3xYz
     TasksGitRetentionConflict:
-      description: 'Conflict or illegal task state transition. Git retention admission may return GIT_RETENTION_RESOURCE_BUSY when a resource lock is held or a NOWAIT read encounters contention (Retry-After: 1), or GIT_RETENTION_CLEANUP_UNRESOLVED when an admitted destructive DELETE has no confirmed lifetime closure (Retry-After: 1 for pending cleanup, 60 for an ambiguous blocker). The latter includes blocking_target_id and blocking_pin_id in details. Ambiguous cleanup requires operator reconciliation and may block indefinitely; Retry-After is a retry delay, not a resolution deadline. These retention codes defer admission and require retrying the complete request.'
+      description: 'GIT_RETENTION_RESOURCE_BUSY (Retry-After: 1) or GIT_RETENTION_CLEANUP_UNRESOLVED (Retry-After: 1 for pending cleanup or 60 if further review is needed). The latter includes blocking_target_id and blocking_pin_id in error.details. Retry the complete request after the indicated delay. The delay does not guarantee resolution.'
       headers:
         Retry-After:
           description: Seconds before retrying retention admission; absent for unrelated conflicts.
@@ -27734,27 +27855,8 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
-    TasksExecutionStartRejected:
-      description: Validation error, SUBSCRIPTION_REQUIRED (billing confirmed no subscription), or COMPUTE_HOURS_EXHAUSTED (billing denied the launch). When launching executions, the operation is rolled back without creating executions or consuming task counters.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/StandardErrorResponse'
-          examples:
-            subscriptionRequired:
-              value:
-                status: error
-                error:
-                  code: SUBSCRIPTION_REQUIRED
-                  message: A subscription is required to start an execution.
-            computeHoursExhausted:
-              value:
-                status: error
-                error:
-                  code: COMPUTE_HOURS_EXHAUSTED
-                  message: Compute hours are exhausted
     TasksBillingDependencyUnavailable:
-      description: DEPENDENCY_UNAVAILABLE. Execution-start checks require billingEnforcementService.checkExecutionStart (source billing); a billing failure rolls back the launch transaction without creating executions or consuming task counters. Source metadata/default-branch lookups may also fail (source projects or integrations), and legacy automation setup may fail while resolving project agents (source agent, assignmentService.listByProject). Project lookup via projectService.get and activity snapshots use local source projects and the invoked projectService method. Failed lookups are not cached. Public details contain only source and operation; no upstream payload or debug metadata is returned. Local details[].source/operation identify projects and the invoked projectService method. Task, iteration and comment creation also return ARTIFACT_STORAGE_UNAVAILABLE if a staged upload mutex cannot be acquired; retry is allowed.
+      description: DEPENDENCY_UNAVAILABLE. Cannot currently check project information, agent availability or permission to start executions. ARTIFACT_STORAGE_UNAVAILABLE if attachment processing is temporarily unavailable. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
@@ -27764,11 +27866,8 @@ components:
             error:
               code: DEPENDENCY_UNAVAILABLE
               message: A required service is temporarily unavailable.
-              details:
-                - source: billing
-                  operation: billingEnforcementService.checkExecutionStart
     TasksBillingDependencyError:
-      description: DEPENDENCY_CONFIGURATION_ERROR (port or method unavailable), DEPENDENCY_CONTRACT_VIOLATION (invalid result or undocumented owner 4xx), or DEPENDENCY_FAILED (other owner failure). Execution-start checks require billingEnforcementService.checkExecutionStart (source billing); a billing failure rolls back the launch transaction without creating executions or consuming task counters. Source metadata/default-branch lookups may also fail (source projects or integrations), and legacy automation setup may fail while resolving project agents (source agent, assignmentService.listByProject). Project lookup via projectService.get and activity snapshots use source projects and the invoked projectService method. Failed lookups are not cached. Public details contain only source and operation; no upstream payload or debug metadata is returned. Local details[].source/operation identify projects and the invoked projectService method.
+      description: DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED while checking project information, agent availability or permission to start executions. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
@@ -27778,11 +27877,8 @@ components:
             error:
               code: DEPENDENCY_CONTRACT_VIOLATION
               message: A required service returned an invalid response.
-              details:
-                - source: billing
-                  operation: billingEnforcementService.checkExecutionStart
     TasksRateLimited:
-      description: Request rate limit exceeded.
+      description: RATE_LIMIT_EXCEEDED. Wait the number of seconds in Retry-After before retrying.
       headers:
         Retry-After:
           description: Seconds until the request can be retried.
@@ -27804,13 +27900,13 @@ components:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksServiceUnavailable:
-      description: Required storage, backend service or request guard is unavailable (for example ARTIFACT_STORAGE_NOT_CONFIGURED). Authenticated operations that resolve project access through projectService.get can also return DEPENDENCY_UNAVAILABLE from projects; details[].source/operation use source projects and the invoked projectService method. Public artifact share resolve calls projects via projectService.getDirectoryEntry and tenant via tenantService.getById and can return DEPENDENCY_UNAVAILABLE, ARTIFACT_STORAGE_NOT_CONFIGURED, ARTIFACT_STORAGE_UNAVAILABLE or RATE_LIMIT_UNAVAILABLE. Dependency details[].source/operation contain only projects / projectService.getDirectoryEntry or tenant / tenantService.getById.
+      description: DEPENDENCY_UNAVAILABLE, ARTIFACT_STORAGE_NOT_CONFIGURED, ARTIFACT_STORAGE_UNAVAILABLE or RATE_LIMIT_UNAVAILABLE. Retry temporary failures later. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/StandardErrorResponse'
     TasksInternalError:
-      description: Internal configuration or processing error (including INTERNAL_ERROR for an empty token pepper). Public artifact share resolve calls projects via projectService.getDirectoryEntry and tenant via tenantService.getById and can return DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED; dependency details[].source/operation contain only projects / projectService.getDirectoryEntry or tenant / tenantService.getById. Missing or non-string names from either directory port return DEPENDENCY_CONTRACT_VIOLATION. Authenticated share-link creation can also fail during project access with DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED; in that case details[].source/operation use source projects and the invoked projectService method; debug is omitted.
+      description: INTERNAL_ERROR, DEPENDENCY_CONFIGURATION_ERROR, DEPENDENCY_CONTRACT_VIOLATION or DEPENDENCY_FAILED. Dependency error.details[] entries contain source and operation.
       content:
         application/json:
           schema:
