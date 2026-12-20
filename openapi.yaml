@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SynthStack Backend API
-  version: v2.43.0+28669
+  version: v2.44.0+28748
   contact:
     name: SynthStack
     url: https://synthstack.ai
@@ -23098,7 +23098,7 @@ components:
         metadata:
           type: object
           additionalProperties: true
-          description: Optional metadata; other keys are extensible without business guarantees.
+          description: Diagnostics only. An attachments key is not hydrated or checked for availability.
       required:
         - error
       additionalProperties: false
@@ -23118,6 +23118,7 @@ components:
         - metadata
       additionalProperties: false
     TaskArtifactAttachedActivityPayload:
+      description: Historical only. Artifact registration no longer creates this activity as of tasks 1.48.0.
       type: object
       properties:
         artifact:
@@ -23962,6 +23963,7 @@ components:
         - actor_id
         - payload
     TaskArtifactAttachedActivity:
+      description: Historical only. Artifact registration no longer creates this activity as of tasks 1.48.0.
       type: object
       properties:
         kind:
@@ -24264,8 +24266,13 @@ components:
         - status
         - message
     TaskAttachmentDescriptor:
+      description: Live attachment in activity metadata or a historical artifact_attached payload.
+      oneOf:
+        - $ref: '#/components/schemas/TaskAttachmentAvailable'
+        - $ref: '#/components/schemas/TaskAttachmentUnavailable'
+    TaskAttachmentAvailable:
       type: object
-      description: Universal task artifact attachment descriptor used in activity metadata.attachments and artifact_attached payloads. attachment is the canonical kind for question/message files; git_bundle is excluded from public metadata.
+      description: Current artifact descriptor. Only external_link can have a non-null URL.
       properties:
         id:
           $ref: '#/components/schemas/TaskArtifactId'
@@ -24273,7 +24280,7 @@ components:
           type: string
           maxLength: 200
         kind:
-          $ref: '#/components/schemas/TaskArtifactKind'
+          $ref: '#/components/schemas/TaskLegacyArtifactKind'
         content_type:
           type: string
           nullable: true
@@ -24290,7 +24297,8 @@ components:
           maxLength: 1000
         available:
           type: boolean
-          description: False when the referenced artifact has been deleted; url is omitted in that case.
+          enum:
+            - true
         result_metadata:
           $ref: '#/components/schemas/TaskResultMetadata'
       required:
@@ -24300,6 +24308,21 @@ components:
         - content_type
         - size_bytes
         - is_external
+        - available
+    TaskAttachmentUnavailable:
+      type: object
+      description: The artifact is missing, belongs to another task or is not public (git_bundle).
+      additionalProperties: false
+      required:
+        - id
+        - available
+      properties:
+        id:
+          $ref: '#/components/schemas/TaskArtifactId'
+        available:
+          type: boolean
+          enum:
+            - false
     TaskActivityMetadata:
       type: object
       additionalProperties: true
@@ -25190,7 +25213,7 @@ components:
         attachment_upload_ids:
           type: array
           uniqueItems: true
-          description: Finalized, unexpired uploads owned by the current user in this tenant and project. Empty is equivalent to omission. Up to 20 uploads by default; attachment metadata must fit 4096 bytes. Each upload is consumed once and becomes an attachment artifact. With start_immediately=true these are also inputs to the initial iteration. Draft attachments must be selected by artifact ID for a later iteration.
+          description: Finalized, unexpired uploads owned by the current user in this tenant and project. Empty is equivalent to omission. Up to 20 uploads by default; metadata containing only artifact references must fit 4096 bytes. Each upload is consumed once and becomes an attachment artifact. With start_immediately=true these are also inputs to the initial iteration. Draft attachments must be selected by artifact ID for a later iteration.
           items:
             $ref: '#/components/schemas/TaskArtifactUploadId'
         input_artifact_ids:
@@ -25348,7 +25371,7 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/TaskArtifactUploadId'
-          description: Finalized, unexpired staged uploads owned by the current user in this task's tenant and project. Empty equals omitted. Up to 20 uploads and 4096 bytes of attachment metadata. Nonempty lists require Idempotency-Key. Plain comments can also attach uploads. When creating an iteration these attachments become inputs. Select at most 100 inputs including uploads. Attachments from earlier comments are not inherited.
+          description: Finalized, unexpired staged uploads owned by the current user in this task's tenant and project. Empty equals omitted. Up to 20 uploads by default and 4096 bytes of metadata measured on artifact references. Nonempty lists require Idempotency-Key. Plain comments can also attach uploads. When creating an iteration these attachments become inputs. Select at most 100 inputs including uploads. Attachments from earlier comments are not inherited.
         input_artifact_ids:
           type: array
           uniqueItems: true
@@ -25382,7 +25405,7 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/TaskArtifactUploadId'
-          description: Finalized, unexpired staged uploads owned by the current user in this task's tenant and project. Empty equals omitted. Up to 20 uploads and 4096 bytes of attachment metadata. Nonempty lists require Idempotency-Key. When creating an iteration these attachments become inputs. Select at most 100 inputs including uploads. Attachments from earlier comments are not inherited.
+          description: Finalized, unexpired staged uploads owned by the current user in this task's tenant and project. Empty equals omitted. Up to 20 uploads by default and 4096 bytes of metadata measured on artifact references. Nonempty lists require Idempotency-Key. When creating an iteration these attachments become inputs. Select at most 100 inputs including uploads. Attachments from earlier comments are not inherited.
         input_artifact_ids:
           description: References artifacts of this task directly. Artifacts from other live tasks in the same tenant are copied into this task if the caller has source project access. The copy references the same revision or URL and is available to all executions of the target task and its participants, even without source access. Allowed kinds are file, report, preview, diff, attachment (immutable stored revisions) and external_link (URL only). Inaccessible/foreign-tenant/missing/deleted sources return 404 NOT_FOUND; unsupported kind returns 422 INPUT_ARTIFACT_NOT_AVAILABLE (reason=unsupported_kind); missing immutable revision returns 409 ARTIFACT_NOT_FINALIZED. Losing access to the source does not revoke existing copies. Replay reuses the accepted decision without new copies and still requires target access. derived_from, publications and source_execution_id remain same-task.
           type: array
